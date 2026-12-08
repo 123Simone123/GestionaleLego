@@ -1,0 +1,672 @@
+// Task di rete sul core 0: interroga le API gratuite e aggiorna D
+#include "app.h"
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <JPEGDEC.h>
+#include <esp_heap_caps.h>
+#include <map>
+#include <time.h>
+
+struct SpiRamAllocator : ArduinoJson::Allocator {
+  void* allocate(size_t n) override {
+    void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(n);
+  }
+  void deallocate(void* p) override { free(p); }
+  void* reallocate(void* p, size_t n) override {
+    void* q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return q ? q : realloc(p, n);
+  }
+};
+static SpiRamAllocator spiAlloc;
+
+static volatile uint32_t reqFlags = 0;
+volatile bool spotifyWanted = false;  // impostato dal loop quando la vista Spotify è a schermo
+enum { RQ_ALL = 1, RQ_FLIGHTS = 2, RQ_SP_PLAY = 4, RQ_SP_PAUSE = 8, RQ_SP_NEXT = 16, RQ_SP_PREV = 32, RQ_WATCH = 64 };
+
+void fetchRequest(const char* w) {
+  String s = w;
+  if (s == "all") reqFlags |= RQ_ALL;
+  else if (s == "flights") reqFlags |= RQ_FLIGHTS;
+  else if (s == "watch") reqFlags |= RQ_WATCH;
+  else if (s == "spotify:play") reqFlags |= RQ_SP_PLAY;
+  else if (s == "spotify:pause") reqFlags |= RQ_SP_PAUSE;
+  else if (s == "spotify:next") reqFlags |= RQ_SP_NEXT;
+  else if (s == "spotify:prev") reqFlags |= RQ_SP_PREV;
+}
+
+struct Ntfy { String title, body, tags; };
+static std::vector<Ntfy> ntfyQ;
+void queueNtfy(const String& t, const String& b, const String& tags) {
+  Lock l;
+  if (ntfyQ.size() < 6) ntfyQ.push_back({t, b, tags});
+}
+
+static void setErr(const char* what, int code) {
+  Lock l;
+  snprintf(D.err, sizeof(D.err), "%s HTTP %d", what, code);
+}
+
+// GET JSON con filtro facoltativo. Restituisce il codice HTTP (o <0)
+static int getJson(const String& url, JsonDocument& doc, JsonDocument* filter = nullptr,
+                   const char* h1 = nullptr, const String& v1 = "", const char* h2 = nullptr, const String& v2 = "") {
+  WiFiClientSecure cli;
+  cli.setInsecure();
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setTimeout(9000);
+  http.setConnectTimeout(6000);
+  if (!http.begin(cli, url)) return -1;
+  http.addHeader("User-Agent", "LEO01-MatrixOS/" FW_VERSION);
+  http.addHeader("Accept", "application/json");
+  if (h1) http.addHeader(h1, v1);
+  if (h2) http.addHeader(h2, v2);
+  int code = http.GET();
+  if (code == 200) {
+    DeserializationError e = filter ? deserializeJson(doc, http.getStream(), DeserializationOption::Filter(*filter))
+                                    : deserializeJson(doc, http.getStream());
+    if (e) { Serial.printf("JSON %s: %s\n", url.c_str(), e.c_str()); code = -2; }
+  }
+  http.end();
+  return code;
+}
+
+static int postForm(const String& url, const String& body, String& resp, const char* auth = nullptr) {
+  WiFiClientSecure cli;
+  cli.setInsecure();
+  HTTPClient http;
+  http.setTimeout(9000);
+  if (!http.begin(cli, url)) return -1;
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  if (auth) http.addHeader("Authorization", auth);
+  int code = http.POST(body);
+  resp = http.getString();
+  http.end();
+  return code;
+}
+
+static int sendSimple(const char* method, const String& url, const String& bearer, const String& body = "") {
+  WiFiClientSecure cli;
+  cli.setInsecure();
+  HTTPClient http;
+  http.setTimeout(8000);
+  if (!http.begin(cli, url)) return -1;
+  http.addHeader("Authorization", "Bearer " + bearer);
+  http.addHeader("Content-Length", String(body.length()));
+  int code = http.sendRequest(method, body);
+  http.end();
+  return code;
+}
+
+// ------------------------------------------------------- aeroporti (cache)
+struct ApInfo { String iata; float lat = 0, lon = 0; bool ok = false; };
+static std::map<String, ApInfo> apCache;
+
+static ApInfo airport(const String& icao) {
+  ApInfo r;
+  if (icao.length() < 3) return r;
+  const Airport* a = airportByIcao(icao.c_str());
+  if (a) { r.iata = a->iata; r.lat = a->lat; r.lon = a->lon; r.ok = true; return r; }
+  auto it = apCache.find(icao);
+  if (it != apCache.end()) return it->second;
+  JsonDocument doc(&spiAlloc);
+  int code = getJson("https://hexdb.io/api/v1/airport/icao/" + icao, doc);
+  if (code == 200) {
+    r.iata = doc["iata"] | "";
+    r.lat = doc["latitude"] | 0.0f;
+    r.lon = doc["longitude"] | 0.0f;
+    r.ok = r.lat != 0 || r.lon != 0;
+  }
+  if (!r.iata.length()) r.iata = icao;
+  if (apCache.size() > 80) apCache.clear();
+  apCache[icao] = r;
+  return r;
+}
+
+// -------------------------------------------------------- rotte (cache)
+struct RouteInfo { String from, to; uint32_t at = 0; };  // ICAO
+static std::map<String, RouteInfo> routeCache;
+
+static RouteInfo route(const String& cs, bool allowFetch) {
+  auto it = routeCache.find(cs);
+  if (it != routeCache.end()) return it->second;
+  RouteInfo r;
+  if (!allowFetch) return r;
+  JsonDocument doc(&spiAlloc);
+  int code = getJson("https://hexdb.io/api/v1/route/icao/" + cs, doc);
+  if (code == 200) {
+    String rt = doc["route"] | "";
+    int dash = rt.indexOf('-');
+    if (dash > 0) { r.from = rt.substring(0, dash); r.to = rt.substring(rt.lastIndexOf('-') + 1); }
+  }
+  r.at = millis();
+  if (routeCache.size() > 120) routeCache.clear();
+  routeCache[cs] = r;
+  return r;
+}
+
+static void fillFlight(Flight& f, JsonObjectConst a, const Config& c) {
+  String cs = a["flight"] | "";
+  cs.trim();
+  strlcpy(f.cs, cs.c_str(), sizeof(f.cs));
+  strlcpy(f.hex, a["hex"] | "", sizeof(f.hex));
+  strlcpy(f.type, a["t"] | "", sizeof(f.type));
+  strlcpy(f.reg, a["r"] | "", sizeof(f.reg));
+  strlcpy(f.sq, a["squawk"] | "", sizeof(f.sq));
+  if (a["alt_baro"].is<const char*>()) { f.ground = true; f.alt = 0; }
+  else f.alt = a["alt_baro"] | (a["alt_geom"] | 0);
+  f.vr = a["baro_rate"] | (a["geom_rate"] | 0);
+  f.gs = (int)(a["gs"] | 0.0f);
+  f.track = (int)(a["track"] | 0.0f);
+  f.lat = a["lat"] | 0.0f;
+  f.lon = a["lon"] | 0.0f;
+  f.dist = distKm(c.lat, c.lon, f.lat, f.lon);
+  f.brg = bearingDeg(c.lat, c.lon, f.lat, f.lon);
+  // compagnia dal prefisso del callsign (3 lettere + numeri)
+  f.op[0] = 0;
+  if (cs.length() > 3 && isalpha(cs[0]) && isalpha(cs[1]) && isalpha(cs[2]) && isdigit(cs[3])) {
+    strlcpy(f.op, cs.substring(0, 3).c_str(), sizeof(f.op));
+    const char* iata = airlineIata(f.op);
+    if (iata) snprintf(f.disp, sizeof(f.disp), "%s%s", iata, cs.c_str() + 3);
+    else strlcpy(f.disp, f.cs, sizeof(f.disp));
+  } else {
+    strlcpy(f.disp, f.cs[0] ? f.cs : f.reg, sizeof(f.disp));
+  }
+}
+
+static JsonDocument& acFilter() {
+  static JsonDocument flt;
+  static bool init = false;
+  if (!init) {
+    init = true;
+    JsonObject o = flt["ac"][0].to<JsonObject>();
+    for (const char* k : {"flight", "hex", "t", "r", "alt_baro", "alt_geom", "baro_rate", "geom_rate", "gs", "lat", "lon", "track", "squawk"}) o[k] = true;
+  }
+  return flt;
+}
+
+static bool statsSeen(uint32_t h) {
+  Stats& s = D.stats;
+  int n = min(s.count, (int)(sizeof(s.seen) / sizeof(s.seen[0])));
+  for (int i = 0; i < n; i++) if (s.seen[i] == h) return true;
+  return false;
+}
+
+static std::vector<String> alerted;
+
+static void fetchFlights(const Config& c) {
+  int nm = max(1, (int)ceilf(c.radiusKm / 1.852f));
+  String url = "https://api.airplanes.live/v2/point/" + String(c.lat, 4) + "/" + String(c.lon, 4) + "/" + String(nm);
+  JsonDocument doc(&spiAlloc);
+  int code = getJson(url, doc, &acFilter());
+  if (code != 200) { setErr("airplanes.live", code); Lock l; D.netOk = false; return; }
+  std::vector<Flight> out;
+  for (JsonObjectConst a : doc["ac"].as<JsonArrayConst>()) {
+    if (a["lat"].isNull()) continue;
+    Flight f;
+    fillFlight(f, a, c);
+    if (f.dist > c.radiusKm) continue;
+    if (!f.ground && (f.alt < c.altMin || f.alt > c.altMax)) continue;
+    out.push_back(f);
+  }
+  std::sort(out.begin(), out.end(), [](const Flight& a, const Flight& b) { return a.dist < b.dist; });
+  if (out.size() > 24) out.resize(24);
+  // rotte: al massimo 3 nuove richieste per ciclo
+  int budget = 3;
+  for (auto& f : out) {
+    if (!f.cs[0] || f.ground) continue;
+    bool cached = routeCache.count(f.cs);
+    if (!cached && budget <= 0) continue;
+    if (!cached) budget--;
+    RouteInfo r = route(f.cs, true);
+    if (r.from.length()) {
+      strlcpy(f.from, airport(r.from).iata.c_str(), sizeof(f.from));
+      strlcpy(f.to, airport(r.to).iata.c_str(), sizeof(f.to));
+    }
+  }
+  // statistiche + alert
+  struct tm tmv;
+  bool haveTime = getLocalTime(&tmv, 0);
+  std::vector<std::pair<String, String>> alerts;
+  {
+    Lock l;
+    Stats& s = D.stats;
+    if (haveTime && tmv.tm_yday != s.day) {
+      s.day = tmv.tm_yday; s.count = 0; s.nOps = 0; s.lowAlt = 99999; s.lowCs[0] = 0; s.closeKm = 999; s.closeCs[0] = 0;
+      alerted.clear();
+    }
+    for (auto& f : out) {
+      uint32_t h = strtoul(f.hex, nullptr, 16);
+      if (!statsSeen(h)) {
+        if (s.count < (int)(sizeof(s.seen) / sizeof(s.seen[0]))) s.seen[s.count] = h;
+        s.count++;
+        if (f.op[0]) {
+          int i = 0;
+          for (; i < s.nOps; i++) if (!strcmp(s.ops[i].op, f.op)) { s.ops[i].n++; break; }
+          if (i == s.nOps && s.nOps < 40) { strlcpy(s.ops[i].op, f.op, 4); s.ops[i].n = 1; s.nOps++; }
+        }
+      }
+      if (!f.ground && f.alt > 0 && f.alt < s.lowAlt) { s.lowAlt = f.alt; strlcpy(s.lowCs, f.disp, sizeof(s.lowCs)); }
+      if (f.dist < s.closeKm) { s.closeKm = f.dist; strlcpy(s.closeCs, f.disp, sizeof(s.closeCs)); }
+      // alert una sola volta al giorno per aereo
+      String key = String(f.hex);
+      if (std::find(alerted.begin(), alerted.end(), key) != alerted.end()) continue;
+      String why;
+      if (c.alertEmergency && (!strcmp(f.sq, "7700") || !strcmp(f.sq, "7600") || !strcmp(f.sq, "7500")))
+        why = String("EMERGENZA SQUAWK ") + f.sq;
+      else if (c.alertFav && (listHas(c.favFlights, f.disp) || listHas(c.favFlights, f.cs)))
+        why = "Volo preferito";
+      else if (c.alertRare && listHas(c.rareTypes, f.type))
+        why = String("Aereo speciale ") + f.type;
+      if (why.length()) {
+        alerted.push_back(key);
+        String body = String(f.disp) + " " + f.type + " " + (f.from[0] ? String(f.from) + ">" + f.to + " " : "") +
+                      String(f.alt) + "ft " + String(f.dist, 1) + "km";
+        alerts.push_back({why, body});
+        pushCmd(String("{\"cmd\":\"alertfocus\",\"hex\":\"") + f.hex + "\"}");
+      }
+    }
+    D.flights.swap(out);
+    D.flightsAt = millis();
+    D.netOk = true;
+    D.err[0] = 0;
+  }
+  for (auto& a : alerts) {
+    JsonDocument j;
+    j["cmd"] = "alert"; j["title"] = a.first; j["body"] = a.second;
+    String js; serializeJson(j, js);
+    pushCmd(js);
+    if (c.ntfyTopic.length()) queueNtfy(a.first, a.second, "airplane");
+  }
+}
+
+static void fetchWatch(const Config& c, const String& cs) {
+  JsonDocument doc(&spiAlloc);
+  int code = getJson("https://api.airplanes.live/v2/callsign/" + cs, doc, &acFilter());
+  if (code != 200) return;
+  JsonArrayConst ac = doc["ac"].as<JsonArrayConst>();
+  WatchState w;
+  { Lock l; w = D.watch; }
+  if (!w.on || cs != w.cs) return;
+  if (ac.size() > 0) {
+    fillFlight(w.f, ac[0], c);
+    w.found = true;
+    w.everFound = true;
+  } else {
+    w.found = false;
+  }
+  RouteInfo r = route(cs, true);
+  ApInfo a1, a2;
+  if (r.from.length()) { a1 = airport(r.from); a2 = airport(r.to); }
+  strlcpy(w.from, a1.iata.length() ? a1.iata.c_str() : "---", sizeof(w.from));
+  strlcpy(w.to, a2.iata.length() ? a2.iata.c_str() : "---", sizeof(w.to));
+  if (w.found && a1.ok && a2.ok) {
+    float tot = distKm(a1.lat, a1.lon, a2.lat, a2.lon);
+    float rem = distKm(w.f.lat, w.f.lon, a2.lat, a2.lon);
+    w.remKm = (int)rem;
+    w.pct = tot > 1 ? constrain((int)(100 * (1 - rem / tot)), 0, 100) : -1;
+    if (w.f.gs > 50) {
+      time_t now = time(nullptr) + (time_t)(rem / (w.f.gs * 1.852f) * 3600);
+      struct tm t;
+      localtime_r(&now, &t);
+      strftime(w.eta, sizeof(w.eta), "%H:%M", &t);
+    }
+  }
+  if (w.found) {
+    if (w.f.ground) strlcpy(w.status, w.pct > 50 ? "LANDED" : "TAXI", sizeof(w.status));
+    else if (w.f.vr > 600) strlcpy(w.status, "CLIMB", sizeof(w.status));
+    else if (w.f.vr < -600) strlcpy(w.status, "DESCENT", sizeof(w.status));
+    else strlcpy(w.status, "EN ROUTE", sizeof(w.status));
+  } else {
+    strlcpy(w.status, w.everFound ? (w.pct > 80 ? "LANDED" : "NO SIGNAL") : "SEARCHING", sizeof(w.status));
+  }
+  Lock l;
+  if (D.watch.on && !strcmp(D.watch.cs, w.cs)) D.watch = w;
+}
+
+static void fetchMetar(const Config& c) {
+  JsonDocument doc(&spiAlloc);
+  String ids = c.metarIds;
+  ids.replace(" ", "");
+  int code = getJson("https://aviationweather.gov/api/data/metar?ids=" + ids + "&format=json", doc);
+  if (code != 200) { setErr("METAR", code); return; }
+  Metar m[3];
+  int n = 0;
+  for (JsonObjectConst o : doc.as<JsonArrayConst>()) {
+    if (n >= 3) break;
+    Metar& x = m[n++];
+    strlcpy(x.id, o["icaoId"] | "", sizeof(x.id));
+    strlcpy(x.cat, o["fltCat"] | "", sizeof(x.cat));
+    if (o["wdir"].is<const char*>()) { x.vrb = true; x.wdir = 0; } else x.wdir = o["wdir"] | 0;
+    x.wspd = o["wspd"] | 0;
+    x.wgst = o["wgst"] | 0;
+    x.qnh = (int)roundf(o["altim"] | 0.0f);
+    x.temp = (int)roundf(o["temp"] | 0.0f);
+    x.dewp = (int)roundf(o["dewp"] | 0.0f);
+    if (o["visib"].is<const char*>()) strlcpy(x.vis, o["visib"] | "", sizeof(x.vis));
+    else snprintf(x.vis, sizeof(x.vis), "%g", (double)(o["visib"] | 0.0f));
+    strlcpy(x.raw, o["rawOb"] | "", sizeof(x.raw));
+    if (!x.cat[0]) strlcpy(x.cat, strstr(x.raw, "CAVOK") ? "VFR" : "---", sizeof(x.cat));
+  }
+  Lock l;
+  for (int i = 0; i < n; i++) D.metar[i] = m[i];
+  D.nMetar = n;
+}
+
+static void fetchWeather(const Config& c) {
+  JsonDocument doc(&spiAlloc);
+  String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(c.lat, 4) + "&longitude=" + String(c.lon, 4) +
+               "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=sunrise,sunset&timezone=auto&forecast_days=1";
+  int code = getJson(url, doc);
+  if (code != 200) { setErr("open-meteo", code); return; }
+  Weather w;
+  w.ok = true;
+  w.t = doc["current"]["temperature_2m"] | 0.0f;
+  w.f = doc["current"]["apparent_temperature"] | 0.0f;
+  w.code = doc["current"]["weather_code"] | 0;
+  w.wind = doc["current"]["wind_speed_10m"] | 0.0f;
+  String r = doc["daily"]["sunrise"][0] | "", s = doc["daily"]["sunset"][0] | "";
+  if (r.length() >= 16) strlcpy(w.rise, r.c_str() + 11, 6);
+  if (s.length() >= 16) strlcpy(w.set, s.c_str() + 11, 6);
+  Lock l;
+  D.wx = w;
+}
+
+static uint32_t slColor(const String& mode, const String& group, const String& line) {
+  if (mode == "METRO") {
+    if (group.indexOf("blå") >= 0 || line == "10" || line == "11") return 0x0089CA;
+    if (group.indexOf("röd") >= 0 || line == "13" || line == "14") return 0xD71D24;
+    return 0x179C49;
+  }
+  if (mode == "TRAIN") return 0xEC619F;
+  if (mode == "TRAM") return 0x985141;
+  if (mode == "SHIP" || mode == "FERRY") return 0x0074BF;
+  return (line.toInt() < 200 && line.length() <= 3 && line.toInt() > 0 && line.toInt() < 10) ? 0x0074BF : 0xD71D24;
+}
+
+static void fetchSL(const Config& c) {
+  if (!c.slSiteId.length()) return;
+  JsonDocument filter;
+  JsonObject f = filter["departures"][0].to<JsonObject>();
+  f["destination"] = true; f["display"] = true; f["expected"] = true;
+  f["line"]["designation"] = true; f["line"]["transport_mode"] = true; f["line"]["group_of_lines"] = true;
+  JsonDocument doc(&spiAlloc);
+  int code = getJson("https://transport.integration.sl.se/v1/sites/" + c.slSiteId + "/departures?forecast=60", doc, &filter);
+  if (code != 200) { Lock l; snprintf(D.slErr, sizeof(D.slErr), "SL HTTP %d", code); return; }
+  SlRow rows[8];
+  int n = 0;
+  for (JsonObjectConst d : doc["departures"].as<JsonArrayConst>()) {
+    if (n >= 8) break;
+    SlRow& r = rows[n++];
+    strlcpy(r.line, d["line"]["designation"] | "", sizeof(r.line));
+    strlcpy(r.dest, d["destination"] | "", sizeof(r.dest));
+    strlcpy(r.disp, d["display"] | "", sizeof(r.disp));
+    String mode = d["line"]["transport_mode"] | "BUS";
+    strlcpy(r.mode, mode.c_str(), sizeof(r.mode));
+    r.col = slColor(mode, d["line"]["group_of_lines"] | "", r.line);
+  }
+  Lock l;
+  for (int i = 0; i < n; i++) D.sl[i] = rows[i];
+  D.nSl = n;
+  D.slErr[0] = 0;
+}
+
+// secondi dal 1970 per una data UTC (algoritmo dei giorni civili)
+static time_t epochUtc(int y, int m, int d, int h, int mi) {
+  y -= m <= 2;
+  long era = (y >= 0 ? y : y - 399) / 400;
+  long yoe = y - era * 400;
+  long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  long days = era * 146097 + doe - 719468;
+  return (time_t)days * 86400 + h * 3600 + mi * 60;
+}
+
+static void fetchFids(const Config& c) {
+  if (!c.swedaviaKey.length()) { Lock l; strlcpy(D.fidsErr, "SWEDAVIA KEY?", sizeof(D.fidsErr)); D.nFids = 0; return; }
+  struct tm t;
+  if (!getLocalTime(&t, 0)) return;
+  char date[12];
+  strftime(date, sizeof(date), "%Y-%m-%d", &t);
+  JsonDocument filter;
+  JsonObject f = filter["flights"][0].to<JsonObject>();
+  f["flightId"] = true;
+  f["departureTime"] = true;
+  f["arrivalAirportEnglish"] = true;
+  f["flightLegIdentifier"]["arrivalAirportIata"] = true;
+  f["locationAndStatus"]["flightLegStatusEnglish"] = true;
+  f["remarksEnglish"] = true;
+  JsonDocument doc(&spiAlloc);
+  int code = getJson("https://api.swedavia.se/flightinfo/v2/" + c.fidsAirport + "/departures/" + date, doc, &filter,
+                     "Ocp-Apim-Subscription-Key", c.swedaviaKey, "Cache-Control", "no-cache");
+  if (code != 200) { Lock l; snprintf(D.fidsErr, sizeof(D.fidsErr), "SWEDAVIA HTTP %d", code); return; }
+  time_t nowT = time(nullptr);
+  FidsRow rows[8];
+  int n = 0;
+  for (JsonObjectConst fl : doc["flights"].as<JsonArrayConst>()) {
+    if (n >= 8) break;
+    String sched = fl["departureTime"]["scheduledUtc"] | "";
+    String est = fl["departureTime"]["estimatedUtc"] | "";
+    String st = fl["locationAndStatus"]["flightLegStatusEnglish"] | "";
+    st.toUpperCase();
+    if (st.indexOf("DEPARTED") >= 0) continue;
+    if (sched.length() < 16) continue;
+    time_t utc = epochUtc(sched.substring(0, 4).toInt(), sched.substring(5, 7).toInt(), sched.substring(8, 10).toInt(),
+                          sched.substring(11, 13).toInt(), sched.substring(14, 16).toInt());
+    if (utc < nowT - 600) continue;
+    struct tm lt; localtime_r(&utc, &lt);
+    FidsRow& r = rows[n++];
+    strftime(r.time, sizeof(r.time), "%H:%M", &lt);
+    strlcpy(r.fl, fl["flightId"] | "", sizeof(r.fl));
+    String dest = fl["flightLegIdentifier"]["arrivalAirportIata"] | "";
+    if (!dest.length()) dest = fl["arrivalAirportEnglish"] | "";
+    strlcpy(r.dest, dest.c_str(), sizeof(r.dest));
+    String rem = fl["remarksEnglish"][0]["text"] | "";
+    rem.toUpperCase();
+    if (!st.length() || st == "SCHEDULED") st = "ON TIME";
+    if (rem.indexOf("BOARDING") >= 0) st = "BOARDING";
+    else if (rem.indexOf("GATE CLOSED") >= 0) st = "GATE CLOSED";
+    else if (est.length() && est != sched) st = "DELAYED";
+    strlcpy(r.st, st.c_str(), sizeof(r.st));
+  }
+  Lock l;
+  for (int i = 0; i < n; i++) D.fids[i] = rows[i];
+  D.nFids = n;
+  D.fidsErr[0] = 0;
+}
+
+static void fetchFx() {
+  JsonDocument doc;
+  int code = getJson("https://api.frankfurter.app/latest?from=EUR&to=SEK", doc);
+  if (code != 200) return;
+  Lock l;
+  D.eurSek = doc["rates"]["SEK"] | 0.0f;
+}
+
+// ---------------------------------------------------------------- Spotify
+static String spToken;
+static uint32_t spTokenUntil = 0;
+static uint8_t* jpgBuf = nullptr;
+static JPEGDEC jpeg;
+static uint16_t coverTmp[32 * 32];
+
+static int jpegDraw(JPEGDRAW* p) {
+  for (int y = 0; y < p->iHeight; y++)
+    for (int x = 0; x < p->iWidth; x++) {
+      int X = p->x + x, Y = p->y + y;
+      if (X < 32 && Y < 32) coverTmp[Y * 32 + X] = p->pPixels[y * p->iWidth + x];
+    }
+  return 1;
+}
+
+static bool spRefreshToken(Config& c) {
+  String resp;
+  String body = "grant_type=refresh_token&refresh_token=" + c.spRefresh + "&client_id=" + c.spClientId;
+  int code = postForm("https://accounts.spotify.com/api/token", body, resp);
+  if (code != 200) { setErr("Spotify token", code); spTokenUntil = millis() + 60000; spToken = ""; return false; }
+  JsonDocument d;
+  if (deserializeJson(d, resp)) return false;
+  spToken = d["access_token"] | "";
+  spTokenUntil = millis() + ((d["expires_in"] | 3600) - 120) * 1000UL;
+  String nr = d["refresh_token"] | "";
+  if (nr.length() && nr != c.spRefresh) {
+    // PKCE: il refresh token ruota, va salvato (lo fa il loop principale)
+    c.spRefresh = nr;
+    pushCmd("{\"cmd\":\"sprefresh\",\"t\":\"" + nr + "\"}");
+  }
+  return spToken.length() > 0;
+}
+
+static void downloadCover(const String& url) {
+  if (!jpgBuf) jpgBuf = (uint8_t*)heap_caps_malloc(60000, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!jpgBuf) jpgBuf = (uint8_t*)malloc(30000);
+  if (!jpgBuf) return;
+  size_t cap = heap_caps_get_allocated_size(jpgBuf);
+  WiFiClientSecure cli;
+  cli.setInsecure();
+  HTTPClient http;
+  http.setTimeout(8000);
+  if (!http.begin(cli, url)) return;
+  int code = http.GET();
+  if (code != 200) { http.end(); return; }
+  int len = http.getSize();
+  auto* s = http.getStreamPtr();
+  size_t got = 0;
+  uint32_t t0 = millis();
+  while (http.connected() && (len < 0 || (int)got < len) && got < cap && millis() - t0 < 8000) {
+    int a = s->available();
+    if (a > 0) got += s->readBytes(jpgBuf + got, min((size_t)a, cap - got));
+    else delay(2);
+  }
+  http.end();
+  memset(coverTmp, 0, sizeof(coverTmp));
+  if (jpeg.openRAM(jpgBuf, got, jpegDraw)) {
+    jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
+    int w = jpeg.getWidth();
+    int opt = w >= 256 ? JPEG_SCALE_EIGHTH : w >= 128 ? JPEG_SCALE_QUARTER : w >= 64 ? JPEG_SCALE_HALF : 0;
+    jpeg.decode(0, 0, opt);
+    jpeg.close();
+    Lock l;
+    memcpy(D.sp.cover, coverTmp, sizeof(coverTmp));
+    D.sp.hasCover = true;
+    strlcpy(D.sp.img, url.c_str(), sizeof(D.sp.img));
+  }
+}
+
+static void fetchSpotify(Config& c, uint32_t flags) {
+  bool configured = c.spClientId.length() && c.spRefresh.length();
+  { Lock l; D.sp.configured = configured; }
+  if (!configured) return;
+  if (!spToken.length() || millis() > spTokenUntil) {
+    if (millis() < spTokenUntil && !spToken.length()) return;  // attesa dopo errore
+    if (!spRefreshToken(c)) return;
+  }
+  const String base = "https://api.spotify.com/v1/me/player";
+  if (flags & RQ_SP_PLAY) sendSimple("PUT", base + "/play", spToken);
+  if (flags & RQ_SP_PAUSE) sendSimple("PUT", base + "/pause", spToken);
+  if (flags & RQ_SP_NEXT) sendSimple("POST", base + "/next", spToken);
+  if (flags & RQ_SP_PREV) sendSimple("POST", base + "/previous", spToken);
+  if (flags & (RQ_SP_PLAY | RQ_SP_PAUSE | RQ_SP_NEXT | RQ_SP_PREV)) delay(400);
+
+  JsonDocument filter;
+  filter["is_playing"] = true; filter["progress_ms"] = true;
+  filter["item"]["name"] = true; filter["item"]["duration_ms"] = true;
+  filter["item"]["artists"][0]["name"] = true;
+  filter["item"]["album"]["images"][0]["url"] = true;
+  filter["item"]["album"]["images"][0]["width"] = true;
+  filter["item"]["show"]["name"] = true;
+  filter["item"]["images"][0]["url"] = true;
+  JsonDocument doc(&spiAlloc);
+  int code = getJson(base + "/currently-playing?additional_types=episode", doc, &filter, "Authorization", "Bearer " + spToken);
+  if (code == 401) { spToken = ""; return; }
+  if (code == 204 || code == 200) {
+    SpotifyNow s;
+    { Lock l; s.hasCover = D.sp.hasCover; strlcpy(s.img, D.sp.img, sizeof(s.img)); }
+    s.configured = true;
+    if (code == 200 && !doc["item"].isNull()) {
+      s.active = true;
+      s.playing = doc["is_playing"] | false;
+      s.prog = doc["progress_ms"] | 0;
+      s.dur = doc["item"]["duration_ms"] | 0;
+      s.at = millis();
+      strlcpy(s.title, doc["item"]["name"] | "", sizeof(s.title));
+      String art = doc["item"]["artists"][0]["name"] | (doc["item"]["show"]["name"] | "");
+      strlcpy(s.artist, art.c_str(), sizeof(s.artist));
+      // immagine più piccola (l'ultima dell'elenco)
+      JsonArrayConst imgs = doc["item"]["album"]["images"].isNull() ? doc["item"]["images"].as<JsonArrayConst>()
+                                                                      : doc["item"]["album"]["images"].as<JsonArrayConst>();
+      String url = imgs.size() ? (imgs[imgs.size() - 1]["url"] | "") : "";
+      if (url.length() && url != s.img) {
+        { Lock l; D.sp.active = s.active; }
+        downloadCover(url);
+        Lock l;
+        s.hasCover = D.sp.hasCover;
+        strlcpy(s.img, D.sp.img, sizeof(s.img));
+      }
+    }
+    Lock l;
+    s.hasCover = s.hasCover && D.sp.hasCover;
+    memcpy(s.cover, D.sp.cover, sizeof(s.cover));
+    D.sp = s;
+  }
+}
+
+static void sendNtfy() {
+  Ntfy n;
+  {
+    Lock l;
+    if (ntfyQ.empty()) return;
+    n = ntfyQ.front();
+    ntfyQ.erase(ntfyQ.begin());
+  }
+  String topic;
+  { Lock l; topic = cfg.ntfyTopic; }
+  if (!topic.length()) return;
+  WiFiClientSecure cli;
+  cli.setInsecure();
+  HTTPClient http;
+  if (!http.begin(cli, "https://ntfy.sh/" + topic)) return;
+  http.addHeader("Title", n.title);
+  http.addHeader("Tags", n.tags);
+  http.POST(n.body);
+  http.end();
+}
+
+// ------------------------------------------------------------------ task
+static void fetchTask(void*) {
+  uint32_t tFl = 0, tMetar = 0, tWx = 0, tSl = 0, tFids = 0, tFx = 0, tSp = 0, tWatch = 0;
+  bool first = true;
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED || ui.apMode) { delay(1000); continue; }
+    uint32_t now = millis();
+    Config c;
+    { Lock l; c = cfg; }
+    uint32_t flags = reqFlags;
+    reqFlags = 0;
+    if (flags & RQ_ALL) { tFl = tMetar = tWx = tSl = tFids = tFx = tSp = tWatch = 0; first = true; }
+    if (flags & RQ_FLIGHTS) tFl = 0;
+    if (flags & RQ_WATCH) tWatch = 0;
+
+    bool spShown = listHas(c.views, "spotify") || spotifyWanted;
+    if (flags & (RQ_SP_PLAY | RQ_SP_PAUSE | RQ_SP_NEXT | RQ_SP_PREV)) { fetchSpotify(c, flags); tSp = millis(); }
+
+    if (first || now - tFl > 8000) { tFl = now; fetchFlights(c); }
+    String wcs;
+    { Lock l; if (D.watch.on) wcs = D.watch.cs; }
+    if (wcs.length() && (first || now - tWatch > 10000)) { tWatch = now; fetchWatch(c, wcs); }
+    if (first || now - tSp > (spShown ? 4000UL : 20000UL)) { tSp = millis(); fetchSpotify(c, 0); }
+    if (first || now - tSl > 30000) { tSl = now; fetchSL(c); }
+    if (first || now - tMetar > 600000) { tMetar = now; fetchMetar(c); }
+    if (first || now - tWx > 600000) { tWx = now; fetchWeather(c); }
+    if (first || now - tFids > 120000) { tFids = now; fetchFids(c); }
+    if (first || now - tFx > 3600000) { tFx = now; fetchFx(); }
+    sendNtfy();
+    first = false;
+    for (int i = 0; i < 20 && !reqFlags; i++) delay(50);
+  }
+}
+
+void fetchBegin() {
+  xTaskCreatePinnedToCore(fetchTask, "fetch", 20000, nullptr, 1, nullptr, 0);
+}

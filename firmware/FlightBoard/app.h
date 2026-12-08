@@ -1,0 +1,262 @@
+// LEO-01 // MATRIX OS — firmware per Adafruit MatrixPortal S3 + pannello 64x32
+#pragma once
+#include <Arduino.h>
+#include <Adafruit_GFX.h>
+#include <ArduinoJson.h>
+#include <vector>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+#if __has_include("build_num.h")
+#include "build_num.h"
+#endif
+#ifndef BUILD_NUM
+#define BUILD_NUM "dev"
+#endif
+#define FW_VERSION "1.0." BUILD_NUM
+
+#define MW 64
+#define MH 32
+
+// ---------------------------------------------------------------- colori
+static inline uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+static inline uint16_t rgb24(uint32_t c) { return rgb((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+static inline uint8_t r565(uint16_t c) { return ((c >> 11) & 31) * 255 / 31; }
+static inline uint8_t g565(uint16_t c) { return ((c >> 5) & 63) * 255 / 63; }
+static inline uint8_t b565(uint16_t c) { return (c & 31) * 255 / 31; }
+uint16_t dim565(uint16_t c, uint8_t f);      // f 0..255
+uint16_t hsv565(uint8_t h, uint8_t s, uint8_t v);
+uint32_t parseHexColor(const String& s, uint32_t def);
+
+#define C_WHITE rgb(235, 235, 235)
+#define C_AMBER rgb(255, 170, 0)
+#define C_CYAN rgb(0, 200, 255)
+#define C_GREEN rgb(40, 220, 90)
+#define C_RED rgb(255, 40, 40)
+#define C_PINK rgb(255, 60, 140)
+#define C_GREY rgb(110, 110, 120)
+#define C_DGREY rgb(40, 40, 50)
+#define C_YELLOW rgb(255, 230, 40)
+#define C_BLUE rgb(40, 110, 255)
+#define C_VIOLET rgb(170, 80, 255)
+
+// --------------------------------------------------------- canvas con clip
+class ClipCanvas : public GFXcanvas16 {
+ public:
+  ClipCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h) { noClip(); }
+  int16_t cx0, cy0, cx1, cy1;
+  void clip(int16_t x0, int16_t y0, int16_t x1, int16_t y1) { cx0 = x0; cy0 = y0; cx1 = x1; cy1 = y1; }
+  void noClip() { cx0 = 0; cy0 = 0; cx1 = MW - 1; cy1 = MH - 1; }
+  void drawPixel(int16_t x, int16_t y, uint16_t c) override {
+    if (x < cx0 || x > cx1 || y < cy0 || y > cy1) return;
+    GFXcanvas16::drawPixel(x, y, c);
+  }
+  void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override {
+    if (y < cy0 || y > cy1) return;
+    int16_t a = max<int16_t>(x, cx0), b = min<int16_t>(x + w - 1, cx1);
+    if (b >= a) GFXcanvas16::drawFastHLine(a, y, b - a + 1, c);
+  }
+  void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override {
+    if (x < cx0 || x > cx1) return;
+    int16_t a = max<int16_t>(y, cy0), b = min<int16_t>(y + h - 1, cy1);
+    if (b >= a) GFXcanvas16::drawFastVLine(x, a, b - a + 1, c);
+  }
+  void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c) override {
+    for (int16_t i = 0; i < h; i++) drawFastHLine(x, y + i, w, c);
+  }
+};
+extern ClipCanvas cv;
+
+// ------------------------------------------------------------ configurazione
+struct Config {
+  String name = "LEO-01";
+  float lat = 59.3617f, lon = 17.9700f;
+  String place = "SUNDBYBERG";
+  int radiusKm = 25, altMin = 0, altMax = 45000;
+  String priority = "nearest";  // nearest | lowest | cycle | favorites
+  String favAirlines = "SAS,NOZ,FIN";
+  String favFlights = "";
+  String rareTypes = "A359,A35K,B77W,B772,B77L,B789,B788,B78X,A388,B748,B744,A346,A343,A333,A332,A339,B763,A124,C17,AN22";
+  int bri = 85;  // percento (tetto hardware 85)
+  bool autoDim = true;
+  int nightLux = 3;
+  String nightMode = "red";  // red | off | none
+  bool autoRotate = true, rotate180 = false, tap = true;
+  String metarIds = "ESSA,ESSB";
+  String fidsAirport = "ARN";
+  String swedaviaKey = "";
+  String slSiteId = "9325", slSiteName = "Sundbyberg";
+  String spClientId = "", spRefresh = "";
+  String tz = "CET-1CEST,M3.5.0,M10.5.0/3";
+  String views = "radar,map,metar,clock,sl,spotify";
+  int dwell = 12;
+  bool autoCycle = true;
+  String schedule = "[]";    // [{"d":"12345","s":"07:00","e":"08:30","v":"sl,clock"}], v: elenco viste | night | off
+  String countdowns = "[]";  // [{"n":"LEFT SEAT","t":1767225600,"i":"plane"}]
+  String msgs = "[]";        // messaggi programmati [{"t":epoch,"text":..,"color":..,"anim":..,"dur":..}]
+  String ntfyTopic = "";
+  bool alertEmergency = true, alertRare = true, alertFav = true;
+  String fx = "fire";
+  int lavaPal = 0;
+};
+extern Config cfg;
+void cfgLoad();
+void cfgSave();
+void cfgToJson(JsonObject o, bool secrets);
+bool cfgFromJson(JsonObjectConst o);  // true se servono nuovi dati
+void wifiCredsSave(const String& ssid, const String& pass);
+void wifiCredsLoad(String& ssid, String& pass);
+
+// ------------------------------------------------------------------- dati
+struct Flight {
+  char cs[10] = "";     // callsign ICAO (SAS1420)
+  char disp[10] = "";   // numero volo IATA (SK1420)
+  char hex[8] = "";
+  char type[6] = "";
+  char reg[10] = "";
+  char op[4] = "";      // prefisso ICAO compagnia
+  char from[5] = "", to[5] = "";  // IATA (o ICAO)
+  char sq[6] = "";
+  int alt = 0, vr = 0, gs = 0, track = 0;
+  float lat = 0, lon = 0, dist = 0;
+  int brg = 0;
+  bool ground = false;
+};
+struct Metar {
+  char id[6] = "";
+  char cat[6] = "";
+  int wdir = 0, wspd = 0, wgst = 0, qnh = 0, temp = 0, dewp = 0;
+  bool vrb = false;
+  char vis[8] = "";
+  char raw[180] = "";
+};
+struct FidsRow { char time[6]; char fl[9]; char dest[20]; char st[14]; };
+struct SlRow { char line[6]; char dest[28]; char disp[10]; char mode[8]; uint32_t col; };
+struct Weather { bool ok = false; float t = 0, f = 0, wind = 0; int code = 0; char rise[6] = "", set[6] = ""; };
+struct SpotifyNow {
+  bool configured = false, active = false, playing = false;
+  char title[64] = "", artist[48] = "";
+  uint32_t prog = 0, dur = 0, at = 0;
+  char img[180] = "";
+  bool hasCover = false;
+  uint16_t cover[32 * 32];
+};
+struct WatchState {
+  bool on = false, found = false, everFound = false;
+  char cs[10] = "";
+  Flight f;
+  char from[5] = "", to[5] = "";  // IATA
+  int pct = -1, remKm = -1;
+  char eta[6] = "";
+  char status[12] = "SEARCHING";
+};
+struct Stats {
+  int day = -1, count = 0;
+  uint32_t seen[700];
+  struct { char op[4]; int n; } ops[40];
+  int nOps = 0;
+  int lowAlt = 99999; char lowCs[10] = "";
+  float closeKm = 999; char closeCs[10] = "";
+};
+struct Data {
+  std::vector<Flight> flights;
+  Metar metar[3]; int nMetar = 0;
+  FidsRow fids[8]; int nFids = 0; char fidsErr[40] = "";
+  SlRow sl[8]; int nSl = 0; char slErr[40] = "";
+  Weather wx;
+  SpotifyNow sp;
+  WatchState watch;
+  float eurSek = 0;
+  Stats stats;
+  bool netOk = false;
+  char err[60] = "";
+  uint32_t flightsAt = 0;
+};
+extern Data D;
+extern SemaphoreHandle_t mux;
+struct Lock { Lock() { xSemaphoreTake(mux, portMAX_DELAY); } ~Lock() { xSemaphoreGive(mux); } };
+
+// --------------------------------------------------------------- stato UI
+struct UiState {
+  String view = "radar";
+  bool pinned = false, power = true, nightForced = false, nightActive = false, screenOff = false;
+  uint32_t viewSince = 0;
+  String interruptView = ""; uint32_t interruptUntil = 0;
+  char focusHex[8] = "";  // volo scelto dall'app o da un alert
+  uint32_t focusUntil = 0;
+  uint32_t wakeUntil = 0;
+  float lux = -1;
+  int effBri = 85;
+  bool apMode = false;
+  String schedViews = "";  // viste imposte dallo scheduler ("" = nessuna)
+  String schedMode = "";   // night | off | ""
+  // messaggio
+  bool msgOn = false; String msgText; uint16_t msgColor = C_AMBER; String msgAnim = "scroll";
+  uint32_t msgStart = 0, msgUntil = 0;
+  // timer
+  bool timerOn = false; uint32_t timerStart = 0, timerTotal = 0; String timerLabel = "TIMER";
+  // gioco
+  String game = ""; int score = 0; bool over = false;
+};
+extern UiState ui;
+
+// ------------------------------------------------------------------- API
+// net.cpp
+void netBegin();
+void netLoop();
+void wsPushState(const String& json);
+void wsPushFrame(const uint16_t* buf);
+void wsPushAlert(const String& title, const String& body);
+int wsClients();
+void netStartSetup();
+extern volatile bool spotifyWanted;
+extern String ipStr;
+void pushCmd(const String& json);  // thread-safe: comandi elaborati nel loop
+bool popCmd(String& out);
+extern uint16_t* pxCanvas;          // tela pixel art 64x32
+extern volatile bool pxUploadReady;
+extern uint16_t* pxUpload;
+
+// fetch.cpp
+void fetchBegin();
+void fetchRequest(const char* what);  // "all", "flights", "spotify:play" ...
+void queueNtfy(const String& title, const String& body, const String& tags);
+
+// render.cpp
+void renderFrame(uint32_t now);
+String viewLabel(const String& v);
+const Flight* pickFlight(const std::vector<Flight>& fl);
+void showMessage(const String& text, uint32_t color, const String& anim, int durSec);
+
+// fx.cpp
+void fxRender(const String& name, uint32_t now);
+void fxTap(int x, int y);
+void gameStart(const String& name);
+void gameKey(const String& k);
+void gameRender(uint32_t now);
+
+// hw.cpp
+void hwBegin();
+void hwLoop(uint32_t now);
+void statusLed(uint32_t rgb);
+
+// airports.cpp
+struct Airport { const char* icao; const char* iata; float lat, lon; };
+const Airport* airportByIcao(const char* icao);
+const Airport* airportByIata(const char* iata);
+const char* airlineIata(const char* icaoPrefix);
+uint32_t airlineColor(const char* icaoPrefix, bool second);
+
+// util
+float distKm(float lat1, float lon1, float lat2, float lon2);
+int bearingDeg(float lat1, float lon1, float lat2, float lon2);
+const char* cardinal(int deg);
+String utf8ToCp437(const String& s);
+String upper(const String& s);
+bool listHas(const String& csv, const char* item);
+void viewsList(std::vector<String>& out);
+void setView(const String& v, bool pin);
+void handleCmd(JsonObjectConst c);
+String buildState();

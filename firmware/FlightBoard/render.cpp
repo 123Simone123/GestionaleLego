@@ -1,0 +1,613 @@
+// Tutte le schermate 64x32
+#include "app.h"
+#include <Fonts/TomThumb.h>
+#include <time.h>
+
+// ------------------------------------------------------------- testo
+static String fold(const String& in) {  // TomThumb ha solo ASCII: å ä ö -> A A O
+  String s;
+  for (int i = 0; i < (int)in.length(); i++) {
+    uint8_t c = in[i];
+    if (c == 0xC3 && i + 1 < (int)in.length()) {
+      uint8_t d = in[++i];
+      if (d == 0xA5 || d == 0xA4 || d == 0x85 || d == 0x84 || d == 0xA0 || d == 0x80) s += 'A';
+      else if (d == 0xB6 || d == 0x96 || d == 0xB2 || d == 0xB8 || d == 0x98) s += 'O';
+      else if (d == 0xA9 || d == 0xA8 || d == 0x89) s += 'E';
+      else if (d == 0xBC || d == 0x9C || d == 0xB9) s += 'U';
+      else if (d == 0xAC) s += 'I';
+      else s += '?';
+    } else if (c < 0x80) s += (char)c;
+  }
+  s.toUpperCase();
+  return s;
+}
+static void txtS(int x, int y, const String& s, uint16_t c) {
+  cv.setFont(&TomThumb); cv.setTextSize(1); cv.setTextColor(c); cv.setCursor(x, y + 5); cv.print(s);
+}
+static void txtB(int x, int y, const String& s, uint16_t c, int size = 1) {
+  cv.setFont(NULL); cv.setTextSize(size); cv.setTextColor(c); cv.setCursor(x, y); cv.print(s);
+}
+static int wS(const String& s) { return s.length() * 4; }
+static int wB(const String& s, int size = 1) { return s.length() * 6 * size; }
+static void txtSR(int xr, int y, const String& s, uint16_t c) { txtS(xr - wS(s) + 1, y, s, c); }
+static void txtSC(int y, const String& s, uint16_t c) { txtS((MW - wS(s)) / 2 + 1, y, s, c); }
+static void txtBC(int y, const String& s, uint16_t c, int size = 1) { txtB((MW - wB(s, size)) / 2 + 1, y, s, c, size); }
+
+// scorrimento orizzontale nella zona x0..x1
+static void marquee(int x0, int x1, int y, const String& s, uint16_t c, bool big, uint32_t now, int speed = 22, int size = 1) {
+  int w = big ? wB(s, size) : wS(s);
+  int span = x1 - x0 + 1;
+  cv.clip(x0, 0, x1, MH - 1);
+  if (w <= span) {
+    big ? txtB(x0, y, s, c, size) : txtS(x0, y, s, c);
+  } else {
+    int period = w + 14;
+    int off = (int)((uint64_t)now * speed / 1000 % period);
+    for (int k = 0; k < 2; k++) {
+      int x = x0 - off + k * period;
+      big ? txtB(x, y, s, c, size) : txtS(x, y, s, c);
+    }
+  }
+  cv.noClip();
+}
+
+// ------------------------------------------------------------- sprite
+static const char* PLANE_SIDE[] = {
+  "TT...........",
+  "TTT..........",
+  ".TTT...WW....",
+  "BBBBBBBBBBBB.",
+  "BBBBBBBBBBBBB",
+  "......WWW....",
+  ".....EE......",
+};
+static void drawLogo(int x, int y, const char* op) {
+  uint16_t c1 = rgb24(airlineColor(op, false)), c2 = rgb24(airlineColor(op, true));
+  if (c1 == c2) c2 = C_GREY;
+  for (int r = 0; r < 7; r++)
+    for (int k = 0; PLANE_SIDE[r][k]; k++) {
+      char ch = PLANE_SIDE[r][k];
+      uint16_t col = ch == 'T' ? c1 : ch == 'B' ? (r == 4 ? dim565(c2, 200) : c2) : ch == 'W' ? dim565(c1, 170) : ch == 'E' ? C_GREY : 0;
+      if (ch != '.') cv.drawPixel(x + k, y + r, col);
+    }
+}
+static const char* PLANE_TOP[] = {"..X..", "..XX.", "XXXXX", "..XX.", "..X.."};
+static void drawPlaneTop(int x, int y, uint16_t c) {
+  for (int r = 0; r < 5; r++)
+    for (int k = 0; k < 5; k++)
+      if (PLANE_TOP[r][k] == 'X') cv.drawPixel(x + k, y + r, c);
+}
+static const char* HEART[] = {".XX...XX.", "XXXX.XXXX", "XXXXXXXXX", "XXXXXXXXX", ".XXXXXXX.", "..XXXXX..", "...XXX...", "....X...."};
+static void drawHeart(int x, int y, uint16_t c, int scale = 1) {
+  for (int r = 0; r < 8; r++)
+    for (int k = 0; k < 9; k++)
+      if (HEART[r][k] == 'X') cv.fillRect(x + k * scale, y + r * scale, scale, scale, c);
+}
+static void arrowUpDown(int x, int y, int vr) {
+  if (vr > 300) { cv.drawPixel(x + 2, y, C_GREEN); cv.drawFastHLine(x + 1, y + 1, 3, C_GREEN); cv.drawFastHLine(x, y + 2, 5, C_GREEN); cv.drawFastVLine(x + 2, y + 3, 3, C_GREEN); }
+  else if (vr < -300) { cv.drawFastVLine(x + 2, y, 3, C_RED); cv.drawFastHLine(x, y + 3, 5, C_RED); cv.drawFastHLine(x + 1, y + 4, 3, C_RED); cv.drawPixel(x + 2, y + 5, C_RED); }
+  else cv.drawFastHLine(x, y + 3, 5, C_GREY);
+}
+static uint16_t altColor(int alt, bool ground) {
+  if (ground) return C_GREY;
+  if (alt < 5000) return C_GREEN;
+  if (alt < 15000) return C_CYAN;
+  return C_YELLOW;
+}
+static String thousands(int v) {
+  String s = String(v);
+  if (v >= 1000) s = String(v / 1000) + "," + (v % 1000 < 100 ? (v % 1000 < 10 ? "00" : "0") : "") + String(v % 1000);
+  return s;
+}
+
+// ---------------------------------------------------- scelta del volo
+const Flight* pickFlight(const std::vector<Flight>& fl) {
+  if (fl.empty()) return nullptr;
+  if (ui.focusHex[0])
+    for (auto& f : fl) if (!strcmp(f.hex, ui.focusHex)) return &f;
+  const String& p = cfg.priority;
+  if (p == "lowest") {
+    const Flight* best = nullptr;
+    for (auto& f : fl) if (!f.ground && (!best || f.alt < best->alt)) best = &f;
+    return best ? best : &fl[0];
+  }
+  if (p == "cycle") return &fl[(millis() / 6000) % fl.size()];
+  if (p == "favorites") {
+    for (auto& f : fl) if (listHas(cfg.favFlights, f.disp) || listHas(cfg.favFlights, f.cs)) return &f;
+    for (auto& f : fl) if (listHas(cfg.rareTypes, f.type)) return &f;
+    for (auto& f : fl) if (listHas(cfg.favAirlines, f.op)) return &f;
+  }
+  return &fl[0];
+}
+
+// ============================================================== viste
+static void vRadar(uint32_t now) {
+  std::vector<Flight> fl;
+  { Lock l; fl = D.flights; }
+  const Flight* f = pickFlight(fl);
+  if (!f) {
+    // spazzata radar vuota
+    int cx = 52, cy = 16;
+    cv.drawCircle(cx, cy, 10, C_DGREY);
+    cv.drawCircle(cx, cy, 5, C_DGREY);
+    float a = (now % 3000) / 3000.0f * 2 * PI;
+    cv.drawLine(cx, cy, cx + (int)(10 * sinf(a)), cy - (int)(10 * cosf(a)), C_GREEN);
+    txtS(1, 4, "CLEAR SKIES", C_AMBER);
+    txtS(1, 13, fold(cfg.place), C_CYAN);
+    txtS(1, 22, String(cfg.radiusKm) + "KM RADIUS", C_GREY);
+    return;
+  }
+  drawLogo(0, 0, f->op);
+  marquee(15, 63, 0, f->disp, C_WHITE, true, now);
+  String rt = f->from[0] ? String(f->from) + ">" + f->to : String(f->type);
+  txtS(0, 9, rt, C_CYAN);
+  txtSR(63, 9, String(f->dist, 1) + "KM", C_WHITE);
+  String info = f->ground ? String("ON GROUND - ") + f->gs + " KT" : thousands(f->alt) + " FT - " + f->gs + " KT";
+  info += String(" - ") + f->type + " - ";
+  marquee(0, 56, 16, info, C_AMBER, true, now, 20);
+  arrowUpDown(58, 16, f->vr);
+  txtS(0, 26, f->reg[0] ? f->reg : f->hex, C_GREY);
+  txtSR(63, 26, String(cardinal(f->brg)), C_AMBER);
+  if (!strcmp(f->sq, "7700") || !strcmp(f->sq, "7600") || !strcmp(f->sq, "7500")) {
+    if ((now / 400) % 2) cv.drawRect(0, 0, MW, MH, C_RED);
+    txtSR(48, 26, f->sq, C_RED);
+  }
+}
+
+static void vMap(uint32_t now) {
+  std::vector<Flight> fl;
+  { Lock l; fl = D.flights; }
+  const int cx = 15, cy = 16, R = 15;
+  cv.drawCircle(cx, cy, R, dim565(C_GREEN, 70));
+  cv.drawCircle(cx, cy, R / 2, dim565(C_GREEN, 50));
+  cv.drawFastHLine(cx - R, cy, 2 * R + 1, dim565(C_GREEN, 30));
+  cv.drawFastVLine(cx, cy - R, 2 * R + 1, dim565(C_GREEN, 30));
+  cv.drawPixel(cx, cy - R, C_RED);  // Nord
+  txtS(cx + 2, 0, "N", C_RED);
+  float a = (now % 4000) / 4000.0f * 2 * PI;
+  cv.drawLine(cx, cy, cx + (int)(R * sinf(a)), cy - (int)(R * cosf(a)), dim565(C_GREEN, 110));
+  cv.drawPixel(cx, cy, C_WHITE);
+  for (auto& f : fl) {
+    float r = f.dist / cfg.radiusKm * R;
+    float br = f.brg * PI / 180;
+    int x = cx + (int)roundf(r * sinf(br)), y = cy - (int)roundf(r * cosf(br));
+    float tr = f.track * PI / 180;
+    uint16_t c = altColor(f.alt, f.ground);
+    cv.drawLine(x, y, x + (int)roundf(3 * sinf(tr)), y - (int)roundf(3 * cosf(tr)), dim565(c, 110));
+    cv.drawPixel(x, y, c);
+  }
+  txtS(34, 0, "RADAR", C_CYAN);
+  txtSR(63, 0, String(fl.size()), C_WHITE);
+  const Flight* f = pickFlight(fl);
+  if (f) {
+    txtS(34, 8, f->disp, C_WHITE);
+    txtS(34, 15, f->ground ? String("GND") : String(f->alt / 100 < 10 ? "0" : "") + String(f->alt / 100) + "FL", altColor(f->alt, f->ground));
+    txtS(34, 22, String(f->dist, 1) + "KM", C_AMBER);
+  } else txtS(34, 12, "EMPTY", C_GREY);
+  // legenda quote
+  cv.fillRect(34, 29, 3, 2, C_GREEN); cv.fillRect(40, 29, 3, 2, C_CYAN); cv.fillRect(46, 29, 3, 2, C_YELLOW);
+}
+
+static void vWatch(uint32_t now) {
+  WatchState w;
+  { Lock l; w = D.watch; }
+  if (!w.on) { txtSC(6, "FLIGHT WATCH", C_AMBER); txtSC(16, "PIN A FLIGHT", C_GREY); txtSC(23, "FROM THE APP", C_GREY); return; }
+  drawLogo(0, 0, w.f.op[0] ? w.f.op : "???");
+  marquee(15, 63, 0, w.found ? String(w.f.disp) : String(w.cs), C_WHITE, true, now);
+  txtS(0, 9, String(w.from) + ">" + w.to, C_CYAN);
+  if (w.pct >= 0) txtSR(63, 9, String(w.pct) + "%", C_WHITE);
+  // barra di avanzamento con aereo
+  int pct = w.pct < 0 ? 0 : w.pct;
+  int px = 2 + (57 * pct) / 100;
+  for (int x = 1; x < 62; x += 2) cv.drawPixel(x, 17, dim565(C_CYAN, 80));
+  cv.drawFastHLine(1, 17, px - 1, C_CYAN);
+  cv.drawPixel(0, 17, C_WHITE); cv.drawPixel(63, 17, C_WHITE);
+  drawPlaneTop(px - 2, 15, C_WHITE);
+  uint16_t sc = !strcmp(w.status, "SEARCHING") || !strcmp(w.status, "NO SIGNAL") ? C_AMBER : C_GREEN;
+  txtB(0, 21, w.status, sc);
+  String det = w.found ? thousands(w.f.alt) + "FT " + w.f.gs + "KT" : String("");
+  if (w.remKm >= 0) det += String(" ") + w.remKm + "KM";
+  if (w.eta[0]) det += String(" ETA ") + w.eta;
+  marquee(0, 63, 29 - 2, det, C_AMBER, false, now);
+}
+
+// ---- FIDS con effetto split-flap
+static uint32_t flapStart = 0;
+static int fidsPage = -1;
+static void flapText(int x, int y, const String& s, uint16_t c, uint32_t now, int colOff) {
+  static const char* CH = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  String o = s;
+  for (int i = 0; i < (int)o.length(); i++) {
+    uint32_t settle = flapStart + 120 + (i + colOff) * 45;
+    if (now < settle && o[i] != ' ') o[i] = CH[(now / 40 + i * 7 + colOff) % 36];
+  }
+  txtS(x, y, o, c);
+}
+static void vFids(uint32_t now) {
+  FidsRow rows[8];
+  int n;
+  char err[40];
+  { Lock l; n = D.nFids; memcpy(rows, D.fids, sizeof(rows)); strlcpy(err, D.fidsErr, sizeof(err)); }
+  txtS(0, 0, "DEP " + fold(cfg.fidsAirport), C_AMBER);
+  struct tm t;
+  if (getLocalTime(&t, 0)) { char b[6]; strftime(b, 6, "%H:%M", &t); txtSR(63, 0, b, C_GREY); }
+  cv.drawFastHLine(0, 6, MW, C_DGREY);
+  if (!n) { txtSC(14, err[0] ? fold(err) : String("NO DATA"), C_GREY); return; }
+  int pages = (n + 3) / 4, page = (now / 6000) % pages;
+  if (page != fidsPage) { fidsPage = page; flapStart = now; }
+  for (int i = 0; i < 4; i++) {
+    int k = page * 4 + i;
+    if (k >= n) break;
+    FidsRow& r = rows[k];
+    String st = r.st;
+    uint16_t sc = st.indexOf("DELAY") >= 0 || st.indexOf("CANC") >= 0 ? C_RED : st.indexOf("BOARD") >= 0 || st.indexOf("GATE") >= 0 ? C_YELLOW : C_GREEN;
+    int y = 8 + i * 6;
+    String fl = String(r.fl).substring(0, 6), dest = fold(r.dest).substring(0, 3);
+    while (fl.length() < 6) fl += ' ';
+    flapText(0, y, fl, C_AMBER, now, i * 3);
+    flapText(25, y, dest, C_WHITE, now, i * 3 + 6);
+    bool showSt = (now / 3000) % 2;
+    flapText(42, y, showSt ? fold(st).substring(0, 5) : String(r.time), showSt ? sc : C_CYAN, now, i * 3 + 9);
+  }
+}
+
+static void vMetar(uint32_t now) {
+  Metar m[3];
+  int n;
+  { Lock l; n = D.nMetar; for (int i = 0; i < 3; i++) m[i] = D.metar[i]; }
+  if (!n) { txtSC(12, "METAR...", C_GREY); return; }
+  Metar& x = m[(now / (cfg.dwell * 500 + 1)) % n];
+  String cat = x.cat;
+  uint16_t cc = cat == "VFR" ? C_GREEN : cat == "MVFR" ? C_BLUE : cat == "IFR" ? C_RED : cat == "LIFR" ? rgb(255, 0, 255) : C_GREY;
+  txtB(0, 0, x.id, C_WHITE);
+  cv.fillRect(27, 2, 4, 4, cc);
+  txtB(33, 0, cat, cc);
+  String wind = x.vrb ? String("VRB") : String(x.wdir < 100 ? "0" : "") + (x.wdir < 10 ? "0" : "") + String(x.wdir);
+  wind += "/" + String(x.wspd) + "KT";
+  txtS(0, 10, wind, C_CYAN);
+  String vis = String(x.vis);
+  bool cavok = strstr(x.raw, "CAVOK");
+  txtS(0, 17, cavok ? String("CAVOK") : "VIS " + (vis == "6+" || vis == "10+" ? String("10KM+") : vis + "SM"), C_CYAN);
+  txtS(0, 24, "Q" + String(x.qnh) + " " + String(x.temp) + "/" + String(x.dewp), C_AMBER);
+  if (x.wgst) txtSR(46, 10, "G" + String(x.wgst), C_RED);
+  // bussola vento
+  int cx = 56, cy = 21, R = 7;
+  cv.drawCircle(cx, cy, R, C_DGREY);
+  cv.drawPixel(cx, cy - R, C_RED);
+  if (!x.vrb && x.wspd > 0) {
+    float a = x.wdir * PI / 180;  // da dove soffia: freccia verso il centro
+    int x0 = cx + (int)roundf(R * sinf(a)), y0 = cy - (int)roundf(R * cosf(a));
+    cv.drawLine(x0, y0, cx - (int)roundf(3 * sinf(a)), cy + (int)roundf(3 * cosf(a)), C_YELLOW);
+    cv.drawPixel(x0, y0, C_WHITE);
+  } else if (x.vrb) {
+    float a = (now % 2000) / 2000.0f * 2 * PI;
+    cv.drawPixel(cx + (int)(5 * sinf(a)), cy - (int)(5 * cosf(a)), C_YELLOW);
+  }
+}
+
+// ---- orologio + meteo animato
+struct Particle { float x, y, v; };
+static Particle parts[24];
+static bool partsInit = false;
+static void weatherAnim(int code, uint32_t now, float dt) {
+  if (!partsInit) {
+    partsInit = true;
+    for (auto& p : parts) { p.x = random(64); p.y = random(32); p.v = 4 + random(100) / 25.0f; }
+  }
+  bool snow = (code >= 71 && code <= 77) || code == 85 || code == 86;
+  bool rain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
+  if (snow || rain) {
+    int count = snow ? 24 : 18;
+    for (int i = 0; i < count; i++) {
+      Particle& p = parts[i];
+      p.y += p.v * dt * (rain ? 5 : 1);
+      if (snow) p.x += sinf(now / 700.0f + i) * dt * 3;
+      if (p.y > 32) { p.y = -1; p.x = random(64); }
+      if (snow) cv.drawPixel((int)p.x & 63, (int)p.y, dim565(C_WHITE, 140));
+      else cv.drawFastVLine((int)p.x & 63, (int)p.y, 2, dim565(C_BLUE, 170));
+    }
+    if (code >= 95 && (now / 100) % 37 == 0) cv.fillRect(0, 0, MW, MH, dim565(C_WHITE, 60));
+  } else if (code <= 1) {
+    int cx = 56, cy = 26;
+    cv.fillCircle(cx, cy, 3, C_YELLOW);
+    for (int i = 0; i < 8; i++) {
+      float a = i * PI / 4 + now / 3000.0f;
+      cv.drawPixel(cx + (int)roundf(6 * cosf(a)), cy + (int)roundf(6 * sinf(a)), C_AMBER);
+    }
+  } else {
+    int off = (now / 120) % 80;
+    for (int k = 0; k < 2; k++) {
+      int x = 64 - off + k * 40;
+      x = ((x % 80) + 80) % 80 - 12;
+      uint16_t c = code == 45 || code == 48 ? dim565(C_GREY, 120) : dim565(C_WHITE, 110);
+      cv.fillCircle(x + 4, 28, 3, c); cv.fillCircle(x + 8, 27, 4, c); cv.fillRect(x + 3, 28, 10, 3, c);
+    }
+  }
+}
+static const char* wxDesc(int c) {
+  if (c == 0) return "CLEAR";
+  if (c <= 2) return "PARTLY CLOUDY";
+  if (c == 3) return "OVERCAST";
+  if (c == 45 || c == 48) return "FOG";
+  if (c <= 57) return "DRIZZLE";
+  if (c <= 67) return "RAIN";
+  if (c <= 77) return c <= 71 ? "LIGHT SNOW" : "SNOW";
+  if (c <= 82) return "SHOWERS";
+  if (c <= 86) return "SNOW SHOWERS";
+  return "THUNDER";
+}
+static uint32_t lastFrame = 0;
+static void vClock(uint32_t now) {
+  float dt = lastFrame ? (now - lastFrame) / 1000.0f : 0.03f;
+  Weather w;
+  { Lock l; w = D.wx; }
+  weatherAnim(w.code, now, dt);
+  struct tm t;
+  if (!getLocalTime(&t, 0)) { txtSC(12, "SYNC TIME...", C_GREY); return; }
+  char hm[6];
+  strftime(hm, 6, (now / 1000) % 2 ? "%H:%M" : "%H %M", &t);
+  txtB(0, 0, hm, C_WHITE, 2);
+  // gradi a destra in piccolo? no: data + temperatura sotto
+  char d[16];
+  strftime(d, sizeof(d), "%a %d %b", &t);
+  txtS(0, 17, upper(d), C_GREY);
+  if (w.ok) {
+    String tt = String((int)roundf(w.t)) + "C";
+    txtSR(63, 17, tt, w.t < 0 ? C_CYAN : C_AMBER);
+    bool showSun = (now / 4000) % 2;
+    if (showSun && w.rise[0]) {
+      txtS(0, 25, String(w.rise) + "-" + w.set, C_AMBER);
+    } else {
+      txtS(0, 25, wxDesc(w.code), C_CYAN);
+    }
+  }
+}
+
+static void vSL(uint32_t now) {
+  SlRow r[8];
+  int n;
+  char err[40];
+  { Lock l; n = D.nSl; memcpy(r, D.sl, sizeof(r)); strlcpy(err, D.slErr, sizeof(err)); }
+  txtS(0, 0, fold(cfg.slSiteName).substring(0, 12), C_WHITE);
+  struct tm t;
+  if (getLocalTime(&t, 0)) { char b[6]; strftime(b, 6, "%H:%M", &t); txtSR(63, 0, b, C_GREY); }
+  if (!n) { txtSC(14, err[0] ? fold(err) : String("NO DEPARTURES"), C_GREY); return; }
+  int pages = (n + 2) / 3, page = (now / 7000) % pages;
+  for (int i = 0; i < 3; i++) {
+    int k = page * 3 + i;
+    if (k >= n) break;
+    int y = 8 + i * 8;
+    uint16_t lc = rgb24(r[k].col);
+    cv.fillRect(0, y - 1, 13, 7, lc);
+    txtS(1 + (12 - wS(r[k].line)) / 2, y, r[k].line, C_WHITE);
+    String disp = fold(r[k].disp);
+    disp.replace(" MIN", "M");
+    if (disp == "NU") disp = "NOW";
+    int dw = wS(disp);
+    marquee(15, 62 - dw - 2, y, fold(r[k].dest), C_WHITE, false, now, 14);
+    txtSR(63, y, disp, C_AMBER);
+  }
+}
+
+static float eq[6];
+static void vSpotify(uint32_t now) {
+  SpotifyNow* s = (SpotifyNow*)malloc(sizeof(SpotifyNow));
+  if (!s) return;
+  { Lock l; memcpy(s, &D.sp, sizeof(SpotifyNow)); }
+  if (!s->configured) { txtSC(6, "SPOTIFY", C_GREEN); txtSC(16, "COLLEGA", C_GREY); txtSC(23, "DALL'APP", C_GREY); free(s); return; }
+  if (!s->active) { txtSC(8, "SPOTIFY", C_GREEN); txtSC(18, "NOT PLAYING", C_GREY); free(s); return; }
+  uint16_t accent = s->hasCover ? s->cover[16 * 32 + 16] : C_PINK;
+  if (r565(accent) + g565(accent) + b565(accent) < 200) accent = C_PINK;
+  marquee(34, 63, 1, utf8ToCp437(s->title), C_WHITE, true, now, 16);
+  marquee(34, 63, 10, fold(s->artist), accent, false, now, 12);
+  // equalizzatore
+  for (int i = 0; i < 6; i++) {
+    float target = s->playing ? (2 + (sinf(now / (90.0f + i * 23) + i * 1.7f) * 0.5f + 0.5f) * 10 * (0.6f + (random(40) / 100.0f))) : 1;
+    eq[i] = eq[i] * 0.7f + target * 0.3f;
+    int h = constrain((int)eq[i], 1, 12);
+    cv.fillRect(35 + i * 5, 28 - h, 3, h, i % 2 ? accent : C_WHITE);
+  }
+  uint32_t prog = s->prog + (s->playing ? millis() - s->at : 0);
+  if (s->dur) {
+    int w = constrain((int)((uint64_t)prog * 30 / s->dur), 0, 30);
+    cv.drawFastHLine(34, 31, 30, C_DGREY);
+    cv.drawFastHLine(34, 31, w, C_GREEN);
+  }
+  // copertina disegnata per ultima (copre il testo che scorre)
+  cv.fillRect(0, 0, 33, 32, 0);
+  if (s->hasCover) cv.drawRGBBitmap(0, 0, s->cover, 32, 32);
+  else {
+    cv.fillRect(0, 0, 32, 32, rgb(20, 80, 40));
+    cv.fillCircle(12, 22, 4, C_GREEN); cv.drawFastVLine(15, 6, 16, C_GREEN); cv.drawLine(15, 6, 22, 9, C_GREEN);
+  }
+  if (!s->playing) { cv.fillRect(12, 10, 3, 12, C_WHITE); cv.fillRect(18, 10, 3, 12, C_WHITE); }
+  free(s);
+}
+
+// ---- countdown
+struct Cd { String n; time_t t; String icon; };
+static std::vector<Cd> cds;
+static String cdsSrc;
+static void vCountdown(uint32_t now) {
+  if (cdsSrc != cfg.countdowns) {
+    cdsSrc = cfg.countdowns;
+    cds.clear();
+    JsonDocument d;
+    if (!deserializeJson(d, cdsSrc))
+      for (JsonObjectConst o : d.as<JsonArrayConst>()) cds.push_back({o["n"] | "EVENT", (time_t)(o["t"] | 0LL), o["i"] | "plane"});
+  }
+  time_t nowT = time(nullptr);
+  const Cd* best = nullptr;
+  for (auto& c : cds) if (c.t > nowT && (!best || c.t < best->t)) best = &c;
+  if (!best) { txtSC(8, "COUNTDOWN", C_AMBER); txtSC(18, "NO EVENTS", C_GREY); return; }
+  long left = best->t - nowT;
+  if (best->icon == "heart") drawHeart(0, 0, C_PINK); else if (best->icon == "star") cv.fillCircle(4, 3, 3, C_YELLOW); else drawLogo(0, 0, "SAS");
+  marquee(15, 63, 1, fold(best->n), C_CYAN, false, now);
+  long days = left / 86400;
+  char b[16];
+  if (days > 0) {
+    String num = String(days);
+    txtB(0, 10, num, C_WHITE, 2);
+    txtS(wB(num, 2) + 2, 18, days == 1 ? "DAY" : "DAYS", C_AMBER);
+    snprintf(b, sizeof(b), "%02ld:%02ld:%02ld", (left % 86400) / 3600, (left % 3600) / 60, left % 60);
+    txtS(0, 27, b, C_GREY);
+  } else {
+    snprintf(b, sizeof(b), "%02ld:%02ld", left / 3600, (left % 3600) / 60);
+    txtBC(10, b, C_WHITE, 2);
+    snprintf(b, sizeof(b), "%02ld SEC", left % 60);
+    txtSC(27, b, C_AMBER);
+  }
+}
+
+static void vTimer(uint32_t now) {
+  txtSC(1, fold(ui.timerLabel), C_AMBER);
+  if (!ui.timerOn) { txtBC(12, "--:--", C_GREY, 2); return; }
+  uint32_t el = millis() - ui.timerStart;
+  if (el >= ui.timerTotal) {
+    uint8_t v = 80 + (uint8_t)(175 * (0.5f + 0.5f * sinf(now / 300.0f)));
+    txtBC(10, "DONE", dim565(C_GREEN, v), 2);
+    cv.fillRect(0, 28, MW, 3, dim565(C_GREEN, v));
+    if (el > ui.timerTotal + 15000) { ui.timerOn = false; pushCmd("{\"cmd\":\"restore\"}"); }
+    return;
+  }
+  uint32_t left = (ui.timerTotal - el + 999) / 1000;
+  char b[8];
+  snprintf(b, sizeof(b), "%02lu:%02lu", (unsigned long)(left / 60), (unsigned long)(left % 60));
+  txtBC(9, b, C_WHITE, 2);
+  int w = (int)((uint64_t)el * 62 / ui.timerTotal);
+  cv.drawRect(0, 27, MW, 5, C_DGREY);
+  cv.fillRect(1, 28, w, 3, C_CYAN);
+}
+
+static void vTicker(uint32_t now) {
+  float r;
+  static Stats st;
+  { Lock l; r = D.eurSek; st = D.stats; }
+  txtS(0, 1, "EUR/SEK", C_CYAN);
+  struct tm t;
+  if (getLocalTime(&t, 0)) { char b[6]; strftime(b, 6, "%H:%M", &t); txtSR(63, 1, b, C_GREY); }
+  txtBC(8, r > 0 ? String(r, 2) : String("--.--"), C_AMBER, 2);
+  String s = "TODAY " + String(st.count) + " FLIGHTS OVERHEAD";
+  int top = -1;
+  for (int i = 0; i < st.nOps; i++) if (top < 0 || st.ops[i].n > st.ops[top].n) top = i;
+  if (top >= 0) s += String(" - TOP ") + st.ops[top].op;
+  if (st.lowCs[0]) s += String(" - LOWEST ") + st.lowCs + " " + st.lowAlt + "FT";
+  marquee(0, 63, 26, s, C_GREY, false, now);
+}
+
+static void vStats(uint32_t now) {
+  static Stats st;
+  { Lock l; st = D.stats; }
+  txtS(0, 0, "SKY TODAY", C_CYAN);
+  txtB(0, 8, String(st.count), C_WHITE, 2);
+  txtS(wB(String(st.count), 2) + 2, 16, "FLIGHTS", C_GREY);
+  int top = -1;
+  for (int i = 0; i < st.nOps; i++) if (top < 0 || st.ops[i].n > st.ops[top].n) top = i;
+  String s;
+  if (top >= 0) {
+    const char* ia = airlineIata(st.ops[top].op);
+    s += String("TOP ") + (ia ? ia : st.ops[top].op) + " x" + st.ops[top].n + "  ";
+  }
+  if (st.lowCs[0]) s += String("LOWEST ") + st.lowCs + " " + thousands(st.lowAlt) + "FT  ";
+  if (st.closeCs[0]) s += String("CLOSEST ") + st.closeCs + " " + String(st.closeKm, 1) + "KM";
+  marquee(0, 63, 26, s.length() ? s : String("WAITING..."), C_AMBER, false, now);
+}
+
+// ---- messaggi
+void showMessage(const String& text, uint32_t color, const String& anim, int durSec) {
+  ui.msgOn = true;
+  ui.msgText = utf8ToCp437(text);
+  ui.msgColor = rgb24(color);
+  ui.msgAnim = anim.length() ? anim : "scroll";
+  ui.msgStart = millis();
+  ui.msgUntil = durSec > 0 ? millis() + durSec * 1000UL : 0;
+}
+static void vMessage(uint32_t now) {
+  const String& s = ui.msgText;
+  uint16_t c = ui.msgColor;
+  uint32_t t = now - ui.msgStart;
+  int n = s.length();
+  if (ui.msgAnim == "plane") {
+    int period = 64 + 20 + wB(s) + 10;
+    int x = 64 - (int)((t * 24 / 1000) % period);
+    drawLogo(x, 12, "SAS");
+    cv.drawLine(x + 13, 15, x + 18, 15, C_GREY);
+    cv.fillRect(x + 18, 11, wB(s) + 4, 10, dim565(c, 40));
+    txtB(x + 20, 12, s, c);
+  } else if (ui.msgAnim == "heart") {
+    float beat = fabsf(sinf(t / 260.0f));
+    drawHeart(2, beat > 0.6f ? 11 : 12, dim565(C_RED, 120 + (int)(135 * beat)), 1);
+    if (n <= 4) txtB(13 + (51 - wB(s, 2)) / 2, 9, s, c, 2);
+    else if (n <= 8) txtB(13 + (51 - wB(s)) / 2, 12, s, c);
+    else marquee(13, 63, 9, s, c, true, now, 26, 2);
+  } else if (ui.msgAnim == "ticker") {
+    txtSC(0, "ATC DISPATCH", C_GREEN);
+    for (int x = 0; x < MW; x += 2) cv.drawPixel(x, 7, ((x / 2 + t / 120) % 4) ? dim565(C_AMBER, 90) : C_AMBER);
+    if (n <= 5) txtBC(13, s, c, 2);
+    else if (n <= 10) txtBC(17, s, c);
+    else marquee(0, 63, 13, s, c, true, now, 26, 2);
+  } else if (ui.msgAnim == "static") {
+    if (n <= 5) txtBC(9, s, c, 2);
+    else if (n <= 10) txtBC(12, s, c);
+    else {
+      for (int line = 0; line < 4 && line * 10 < n; line++) txtB(1, line * 8, s.substring(line * 10, line * 10 + 10), c);
+    }
+  } else {  // scroll
+    if (n <= 5) txtBC(9, s, c, 2);
+    else marquee(0, 63, 9, s, c, true, now, 30, 2);
+  }
+}
+
+static void vPixel(uint32_t) {
+  if (pxCanvas) memcpy(cv.getBuffer(), pxCanvas, MW * MH * 2);
+}
+
+// ================================================================ dispatcher
+String viewLabel(const String& v) {
+  if (v == "radar") return "RADAR SPOTTER";
+  if (v == "map") return "TACTICAL RADAR";
+  if (v == "watch") return "FLIGHT WATCH";
+  if (v == "fids") return "FIDS " + cfg.fidsAirport;
+  if (v == "metar") return "METAR " + cfg.metarIds;
+  if (v == "clock") return "CLOCK & WEATHER";
+  if (v == "sl") return "SL " + upper(cfg.slSiteName);
+  if (v == "spotify") return "SPOTIFY";
+  if (v == "countdown") return "COUNTDOWN";
+  if (v == "timer") return "TIMER";
+  if (v == "ticker") return "EUR/SEK TICKER";
+  if (v == "stats") return "SKY STATS";
+  if (v == "message") return "MESSAGE";
+  if (v == "pixel") return "64x32 PIXEL ART";
+  if (v == "ambient") return upper(cfg.fx);
+  if (v == "snake") return "SNAKE";
+  if (v == "flappy") return "FLAPPY PLANE";
+  return upper(v);
+}
+
+void renderFrame(uint32_t now) {
+  cv.fillScreen(0);
+  cv.setTextWrap(false);
+  cv.cp437(true);
+  cv.noClip();
+  String v = ui.view;
+  if (ui.msgOn) v = "message";
+  else if (ui.interruptView.length() && (int32_t)(ui.interruptUntil - now) > 0) v = ui.interruptView;
+  if (v == "radar") vRadar(now);
+  else if (v == "map") vMap(now);
+  else if (v == "watch") vWatch(now);
+  else if (v == "fids") vFids(now);
+  else if (v == "metar") vMetar(now);
+  else if (v == "clock") vClock(now);
+  else if (v == "sl") vSL(now);
+  else if (v == "spotify") vSpotify(now);
+  else if (v == "countdown") vCountdown(now);
+  else if (v == "timer") vTimer(now);
+  else if (v == "ticker") vTicker(now);
+  else if (v == "stats") vStats(now);
+  else if (v == "message") vMessage(now);
+  else if (v == "pixel") vPixel(now);
+  else if (v == "ambient") fxRender(cfg.fx, now);
+  else if (v == "snake" || v == "flappy") gameRender(now);
+  else vClock(now);
+  lastFrame = now;
+}
