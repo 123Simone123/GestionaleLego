@@ -522,19 +522,38 @@ void showMessage(const String& text, uint32_t color, const String& anim, int dur
   ui.msgStart = millis();
   ui.msgUntil = durSec > 0 ? millis() + durSec * 1000UL : 0;
 }
+static const char* BANNER_PLANE[] = {
+  "................BBB.",
+  "...............BBBB.",
+  "........WW....BBBBB.",
+  ".......WWW...BBBBBB.",
+  "...CCWWWWWWWWWWWWWW.",
+  ".WWWWWWWWWWWWWWWWWW.",
+  "WWWWWWWWWWWWWWWWWW..",
+  "...GGGGGGGGGGGGGGG..",
+  ".......GGGG.........",
+  "........BBB.........",
+  ".........BB.........",
+};
 static void vMessage(uint32_t now) {
   const String& s = ui.msgText;
   uint16_t c = ui.msgColor;
   uint32_t t = now - ui.msgStart;
   int n = s.length();
   if (ui.msgAnim == "plane") {
-    // aereo fermo a sinistra, cavo, e striscione che scorre da destra nella zona x 23..63
-    drawLogo(2, 12, "SAS");
-    cv.drawLine(15, 15, 22, 15, C_GREY);
-    int w = wB(s), span = 41;
-    int x = 64 - (int)((uint64_t)t * 24 / 1000 % (span + w + 4));
-    cv.clip(23, 0, 63, MH - 1);
-    cv.fillRect(x - 2, 11, w + 4, 10, dim565(c, 40));
+    // aereo stilizzato fermo a sinistra (x 1..20, y 10..20), cavo di traino, striscione che scorre da destra
+    for (int r = 0; r < 11; r++)
+      for (int k = 0; k < 20; k++) {
+        char p = BANNER_PLANE[r][k];
+        if (p == '.') continue;
+        uint16_t pc = p == 'W' ? rgb24(0xF8FAFC) : p == 'C' ? rgb24(0x0F172A) : p == 'B' ? rgb24(0x38BDF8) : rgb24(0x94A3B8);
+        cv.drawPixel(1 + k, 10 + r, pc);
+      }
+    cv.drawFastHLine(20, 15, 3, rgb24(0x64748B));
+    int w = wB(s);
+    int x = 64 - (int)((uint64_t)t * 24 / 1000 % (41 + w));   // da x = 64 fino a x = 23 - w
+    cv.clip(23, 12, 63, 19);
+    cv.fillRect(x - 2, 12, w + 4, 8, dim565(c, 40));
     cv.setTextWrap(false);
     txtB(x, 12, s, c);
     cv.noClip();

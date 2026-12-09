@@ -283,6 +283,20 @@ class Sim {
         for (r in heart.indices) for (k in heart[r].indices) if (heart[r][k] == 'X') cv.fillRect(x + k * s, y + r * s, s, s, c)
     }
 
+    private val bannerPlane = arrayOf(
+        "................BBB.",
+        "...............BBBB.",
+        "........WW....BBBBB.",
+        ".......WWW...BBBBBB.",
+        "...CCWWWWWWWWWWWWWW.",
+        ".WWWWWWWWWWWWWWWWWW.",
+        "WWWWWWWWWWWWWWWWWW..",
+        "...GGGGGGGGGGGGGGG..",
+        ".......GGGG.........",
+        "........BBB.........",
+        ".........BB.........",
+    )
+
     private fun vMessage(now: Long) {
         val s = msgText
         val c = msgColor
@@ -290,13 +304,16 @@ class Sim {
         val n = s.length
         when (msgAnim) {
             "plane" -> {
-                // aereo fermo a sinistra, cavo e striscione che scorre da destra in x 23..63
-                drawLogo(2, 12, rgb(0, 60, 160), Col.WHITE)
-                cv.line(15, 15, 22, 15, Col.GREY)
+                // aereo stilizzato fermo a sinistra (x 1..20, y 10..20), cavo e striscione da destra
+                for (r in bannerPlane.indices) for (k in 0 until 20) {
+                    val col = when (bannerPlane[r][k]) { 'W' -> 0xF8FAFC; 'C' -> 0x0F172A; 'B' -> 0x38BDF8; 'G' -> 0x94A3B8; else -> -1 }
+                    if (col >= 0) cv.px(1 + k, 10 + r, col)
+                }
+                cv.hline(20, 15, 3, 0x64748B)
                 val w = cv.wB(s)
-                val x = 64 - ((t * 24 / 1000) % (41 + w + 4)).toInt()
-                cv.clip(23, 0, 63, MH - 1)
-                cv.fillRect(x - 2, 11, w + 4, 10, dim(c, 40))
+                val x = 64 - ((t * 24 / 1000) % (41 + w)).toInt()
+                cv.clip(23, 12, 63, 19)
+                cv.fillRect(x - 2, 12, w + 4, 8, dim(c, 40))
                 cv.txtB(x, 12, s, c)
                 cv.noClip()
             }
