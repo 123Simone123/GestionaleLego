@@ -62,8 +62,8 @@ class Sim {
     /** Applica un comando nello stesso formato JSON del WebSocket. */
     fun handle(o: JSONObject, now: Long = System.currentTimeMillis()) {
         when (o.optString("cmd")) {
-            "view" -> setView(o.optString("v", "clock"))
-            "fx" -> { fxName = o.optString("name", fxName); if (o.has("pal")) lavaPal = o.optInt("pal"); setView("ambient") }
+            "view" -> switchView(o.optString("v", "clock"))
+            "fx" -> { fxName = o.optString("name", fxName); if (o.has("pal")) lavaPal = o.optInt("pal"); switchView("ambient") }
             "fxtap" -> fx.tap(fxName, o.optInt("x", 32), o.optInt("y", 16), now)
             "msg" -> if (o.optLong("at", 0) * 1000 <= now + 5000) {
                 msgOn = true
@@ -75,7 +75,7 @@ class Sim {
                 msgUntil = if (d > 0) now + d * 1000L else 0L
             }
             "restore" -> { msgOn = false; focusHex = "" }
-            "focus" -> { focusHex = o.optString("hex"); setView("radar") }
+            "focus" -> { focusHex = o.optString("hex"); switchView("radar") }
             "px" -> {
                 val p = o.optJSONArray("p") ?: return
                 var i = 0
@@ -84,25 +84,25 @@ class Sim {
                     if (x in 0 until MW && y in 0 until MH) pixel[y * MW + x] = p.optInt(i + 2) and 0xFFFFFF
                     i += 3
                 }
-                if (view != "pixel" || msgOn) setView("pixel")
+                if (view != "pixel" || msgOn) switchView("pixel")
             }
-            "pxclear" -> { pixel.fill(0); setView("pixel") }
-            "pxfill" -> { pixel.fill(o.optInt("c") and 0xFFFFFF); setView("pixel") }
-            "game" -> setView(o.optString("name", "snake"))
+            "pxclear" -> { pixel.fill(0); switchView("pixel") }
+            "pxfill" -> { pixel.fill(o.optInt("c") and 0xFFFFFF); switchView("pixel") }
+            "game" -> switchView(o.optString("name", "snake"))
             "key" -> gameKey(o.optString("k", "a"))
-            "timer" -> { timerOn = true; timerStart = now; timerTotal = o.optInt("sec", 1500) * 1000L; timerLabel = o.optString("label", "TIMER"); setView("timer") }
+            "timer" -> { timerOn = true; timerStart = now; timerTotal = o.optInt("sec", 1500) * 1000L; timerLabel = o.optString("label", "TIMER"); switchView("timer") }
             "timerstop" -> timerOn = false
             "power" -> power = o.optBoolean("on", !power)
-            "watch" -> setView("watch")
+            "watch" -> switchView("watch")
         }
     }
 
     fun canvas(px: IntArray) {
         for (i in pixel.indices) pixel[i] = px[i] and 0xFFFFFF
-        setView("pixel")
+        switchView("pixel")
     }
 
-    private fun setView(v: String) {
+    private fun switchView(v: String) {
         view = v
         msgOn = false
         if (v == "snake" || v == "flappy") { if (game != v) gameStart(v) } else game = ""
