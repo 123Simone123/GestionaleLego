@@ -14,11 +14,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.leo01.matrixos.i18n.S
+import com.leo01.matrixos.sim.Sim
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,9 +37,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-enum class Conn { OFFLINE, CONNECTING, ONLINE }
+/** OFFLINE = anteprima simulata, ONLINE = Wi-Fi di casa, CLOUD = via broker MQTT da fuori casa. */
+enum class Conn { OFFLINE, CONNECTING, ONLINE, CLOUD }
 
-/** Collegamento con il display: WebSocket per comandi e anteprima live, HTTP per configurazione e firmware. */
+/**
+ * Collegamento con il display: WebSocket in casa, MQTT (EMQX Cloud) fuori casa,
+ * e un display simulato quando il pannello non risponde.
+ */
 class BoardVm(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("matrixos", Context.MODE_PRIVATE)
     private val http = OkHttpClient.Builder()
@@ -50,19 +56,36 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
     val conn = MutableStateFlow(Conn.OFFLINE)
     val state = MutableStateFlow(BoardState())
     val frame = MutableStateFlow<IntArray?>(null)
-    val config = MutableStateFlow(JSONObject())
+    val config = MutableStateFlow(loadCachedConfig())
     val toast = MutableStateFlow<String?>(null)
     val discovering = MutableStateFlow(false)
+    val cloudCfg = MutableStateFlow(loadCloudCfg())
+    val cloudLink = MutableStateFlow(false)
+    val headerOpen = MutableStateFlow(prefs.getBoolean("headerOpen", false))
+
+    /** Display virtuale usato quando quello vero non è raggiungibile. */
+    val sim = Sim()
 
     private var ws: WebSocket? = null
+    @Volatile private var wsOnline = false
+    @Volatile private var boardOnlineCloud = false
+    @Volatile private var lastCloudState = 0L
+    private var lastBoard = BoardState()
     private var loop: Job? = null
     private var gen = 0
+    private var pendingCfg = JSONObject(prefs.getString("pendingCfg", "{}") ?: "{}")
+
+    private val cloud = Cloud(onMessage = ::onCloudMessage, onLink = { cloudLink.value = it; if (!it) boardOnlineCloud = false })
 
     init {
         createChannel()
+        syncSimFromConfig()
         start()
+        startSim()
         if (host.value.isBlank()) discover()
     }
+
+    fun setHeaderOpen(v: Boolean) { headerOpen.value = v; prefs.edit().putBoolean("headerOpen", v).apply() }
 
     fun setHost(h: String) {
         val clean = h.trim().removePrefix("http://").removeSuffix("/")
@@ -74,6 +97,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
     fun restart() {
         ws?.cancel()
         ws = null
+        wsOnline = false
         start()
     }
 
@@ -81,16 +105,43 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
         loop?.cancel()
         val myGen = ++gen
         loop = viewModelScope.launch {
+            var tick = 0
             while (myGen == gen) {
                 val h = host.value
-                if (h.isBlank()) { conn.value = Conn.OFFLINE; delay(1000); continue }
-                if (ws == null) {
-                    conn.value = Conn.CONNECTING
+                if (h.isNotBlank() && ws == null && tick % 3 == 0) {
                     openWs(h, myGen)
                     loadConfig()
                 }
-                delay(3000)
+                // fuori dalla rete di casa: prova il cloud
+                val cc = cloudCfg.value
+                if (!wsOnline && cc.usable) cloud.connect(cc) else if (wsOnline || !cc.usable) cloud.close()
+                if (conn.value == Conn.CLOUD && tick % 10 == 0) {
+                    cloud.publish("cmd", """{"cmd":"hello"}""".toByteArray(), 0)
+                    cloud.publish("cmd", """{"cmd":"live"}""".toByteArray(), 0)
+                }
+                updateConn()
+                tick++
+                delay(1000)
             }
+        }
+    }
+
+    private fun updateConn() {
+        val cloudFresh = cloudLink.value && boardOnlineCloud
+        val next = when {
+            wsOnline -> Conn.ONLINE
+            cloudFresh -> Conn.CLOUD
+            else -> Conn.OFFLINE
+        }
+        if (next != conn.value) {
+            val wasLinked = conn.value == Conn.ONLINE || conn.value == Conn.CLOUD
+            conn.value = next
+            if (next == Conn.ONLINE || next == Conn.CLOUD) flushPendingConfig()
+            if (next == Conn.CLOUD) {
+                cloud.publish("cmd", """{"cmd":"hello"}""".toByteArray(), 0)
+                cloud.publish("cmd", """{"cmd":"live"}""".toByteArray(), 0)
+            }
+            if (wasLinked && next == Conn.OFFLINE) syncSimFromBoard()
         }
     }
 
@@ -98,37 +149,80 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
         val req = Request.Builder().url("ws://$h/ws").build()
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (myGen == gen) conn.value = Conn.ONLINE
+                if (myGen == gen) { wsOnline = true; updateConn() }
             }
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                try {
-                    val o = JSONObject(text)
-                    when (o.optString("type")) {
-                        "state" -> state.value = BoardState.parse(o)
-                        "alert" -> notify(o.optString("title"), o.optString("body"))
-                    }
-                } catch (_: Exception) {}
-            }
+            override fun onMessage(webSocket: WebSocket, text: String) = handleText(text)
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (bytes.size != 64 * 32 * 2) return
-                val b = bytes.toByteArray()
-                val out = IntArray(64 * 32)
-                for (i in out.indices) {
-                    val v = (b[i * 2].toInt() and 0xFF) or ((b[i * 2 + 1].toInt() and 0xFF) shl 8)
-                    val r = ((v shr 11) and 31) * 255 / 31
-                    val g = ((v shr 5) and 63) * 255 / 63
-                    val bl = (v and 31) * 255 / 31
-                    out[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
-                }
-                frame.value = out
+                if (conn.value == Conn.ONLINE) decodeFrame(bytes.toByteArray())?.let { frame.value = it }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (ws === webSocket) { ws = null; conn.value = Conn.OFFLINE }
+                if (ws === webSocket) { ws = null; wsOnline = false; updateConn() }
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (ws === webSocket) { ws = null; conn.value = Conn.OFFLINE }
+                if (ws === webSocket) { ws = null; wsOnline = false; updateConn() }
             }
         })
+    }
+
+    private fun handleText(text: String) {
+        try {
+            val o = JSONObject(text)
+            when (o.optString("type")) {
+                "state" -> { val s = BoardState.parse(o); lastBoard = s; if (conn.value != Conn.OFFLINE || wsOnline) state.value = s }
+                "alert" -> notify(o.optString("title"), o.optString("body"))
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun decodeFrame(b: ByteArray): IntArray? {
+        if (b.size != 64 * 32 * 2) return null
+        val out = IntArray(64 * 32)
+        for (i in out.indices) {
+            val v = (b[i * 2].toInt() and 0xFF) or ((b[i * 2 + 1].toInt() and 0xFF) shl 8)
+            val r = ((v shr 11) and 31) * 255 / 31
+            val g = ((v shr 5) and 63) * 255 / 63
+            val bl = (v and 31) * 255 / 31
+            out[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------ cloud
+    private fun onCloudMessage(sub: String, payload: ByteArray) {
+        when (sub) {
+            "online" -> { boardOnlineCloud = String(payload) == "1"; viewModelScope.launch { updateConn() } }
+            "state" -> { lastCloudState = System.currentTimeMillis(); boardOnlineCloud = true; if (!wsOnline) handleText(String(payload)) }
+            "frame" -> if (conn.value == Conn.CLOUD) decodeFrame(payload)?.let { frame.value = it }
+            "config" -> if (!wsOnline) try { setConfig(JSONObject(String(payload))) } catch (_: Exception) {}
+            "alert" -> if (!wsOnline) handleText(String(payload))
+        }
+    }
+
+    fun saveCloud(c: CloudCfg, sendToBoard: Boolean) {
+        prefs.edit().putBoolean("cloudOn", c.on).putString("cloudHost", c.host.trim()).putInt("cloudPort", c.port)
+            .putString("cloudUser", c.user.trim()).putString("cloudPass", c.pass).putString("cloudBase", c.base.trim()).apply()
+        cloudCfg.value = c
+        cloud.close()
+        if (sendToBoard) {
+            val p = JSONObject().put("mqttOn", c.on).put("mqttHost", c.host.trim()).put("mqttPort", c.port)
+                .put("mqttUser", c.user.trim()).put("mqttBase", c.base.trim())
+            if (c.pass.isNotBlank()) p.put("mqttPass", c.pass)
+            saveConfig(p, S.cloudSaved.now())
+        } else toast.value = S.cloudSavedApp.now()
+    }
+
+    fun cloudError() = cloud.lastError
+
+    private fun loadCloudCfg(): CloudCfg {
+        var base = prefs.getString("cloudBase", "") ?: ""
+        if (base.isBlank()) {
+            base = "leo01/" + java.util.UUID.randomUUID().toString().replace("-", "").take(10)
+            prefs.edit().putString("cloudBase", base).apply()
+        }
+        return CloudCfg(
+            prefs.getBoolean("cloudOn", false), prefs.getString("cloudHost", "") ?: "", prefs.getInt("cloudPort", 8883),
+            prefs.getString("cloudUser", "") ?: "", prefs.getString("cloudPass", "") ?: "", base,
+        )
     }
 
     // ------------------------------------------------------------ comandi
@@ -140,14 +234,24 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
 
     fun send(o: JSONObject) {
         val s = o.toString()
-        if (ws?.send(s) == true) return
-        val h = host.value
-        if (h.isBlank()) { toast.value = "Display non collegato"; return }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                http.newCall(Request.Builder().url("http://$h/api/cmd").post(s.toRequestBody(JSON)).build()).execute().close()
-            } catch (e: Exception) {
-                toast.value = "Display non raggiungibile"
+        when (conn.value) {
+            Conn.ONLINE -> {
+                if (ws?.send(s) == true) return
+                val h = host.value
+                viewModelScope.launch(Dispatchers.IO) {
+                    try { http.newCall(Request.Builder().url("http://$h/api/cmd").post(s.toRequestBody(JSON)).build()).execute().close() }
+                    catch (e: Exception) { toast.value = S.toastUnreachable.now() }
+                }
+            }
+            Conn.CLOUD -> if (!cloud.publish("cmd", s.toByteArray())) toast.value = S.toastUnreachable.now()
+            else -> {
+                // anteprima: il display virtuale esegue il comando
+                sim.handle(o)
+                when (o.optString("cmd")) {
+                    "loc" -> { simFetchAt = 0 }
+                    "bri" -> state.value = state.value.copy(bri = o.optInt("v", 85))
+                }
+                publishSimState()
             }
         }
     }
@@ -164,7 +268,11 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
             b[i * 2] = (v and 255).toByte()
             b[i * 2 + 1] = (v shr 8).toByte()
         }
-        if (ws?.send(b.toByteString()) != true) toast.value = "Serve la connessione live (WebSocket)"
+        when (conn.value) {
+            Conn.ONLINE -> if (ws?.send(b.toByteString()) != true) toast.value = S.toastUnreachable.now()
+            Conn.CLOUD -> cloud.publish("canvas", b, 0)
+            else -> { sim.canvas(px); publishSimState() }
+        }
     }
 
     fun loadConfig() {
@@ -173,25 +281,60 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 http.newCall(Request.Builder().url("http://$h/api/config").build()).execute().use {
-                    if (it.isSuccessful) config.value = JSONObject(it.body!!.string())
+                    if (it.isSuccessful) setConfig(JSONObject(it.body!!.string()))
                 }
             } catch (_: Exception) {}
         }
     }
 
+    private fun setConfig(o: JSONObject) {
+        // le modifiche fatte offline restano visibili finché non arrivano al display
+        pendingCfg.keys().forEach { o.put(it, pendingCfg.get(it)) }
+        config.value = o
+        prefs.edit().putString("cfgCache", o.toString()).apply()
+        syncSimFromConfig()
+    }
+
+    private fun loadCachedConfig(): JSONObject = try { JSONObject(prefs.getString("cfgCache", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+
     fun saveConfig(patch: JSONObject, msg: String? = null) {
         val merged = JSONObject(config.value.toString())
         patch.keys().forEach { merged.put(it, patch.get(it)) }
         config.value = merged
-        val h = host.value
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                http.newCall(Request.Builder().url("http://$h/api/config").post(patch.toString().toRequestBody(JSON)).build())
-                    .execute().use { if (it.isSuccessful && msg != null) toast.value = msg }
-            } catch (e: Exception) {
-                toast.value = "Salvataggio non riuscito: display offline"
+        prefs.edit().putString("cfgCache", merged.toString()).apply()
+        syncSimFromConfig()
+        when (conn.value) {
+            Conn.ONLINE -> {
+                val h = host.value
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        http.newCall(Request.Builder().url("http://$h/api/config").post(patch.toString().toRequestBody(JSON)).build())
+                            .execute().use { if (it.isSuccessful && msg != null) toast.value = msg }
+                    } catch (e: Exception) {
+                        queuePending(patch)
+                    }
+                }
             }
+            Conn.CLOUD -> {
+                if (cloud.publish("cmd", JSONObject().put("cmd", "config").put("cfg", patch).toString().toByteArray())) { if (msg != null) toast.value = msg }
+                else queuePending(patch)
+            }
+            else -> queuePending(patch)
         }
+    }
+
+    private fun queuePending(patch: JSONObject) {
+        patch.keys().forEach { pendingCfg.put(it, patch.get(it)) }
+        prefs.edit().putString("pendingCfg", pendingCfg.toString()).apply()
+        toast.value = S.toastSavedLater.now()
+    }
+
+    private fun flushPendingConfig() {
+        if (pendingCfg.length() == 0) return
+        val p = pendingCfg
+        pendingCfg = JSONObject()
+        prefs.edit().putString("pendingCfg", "{}").apply()
+        saveConfig(p, S.toastSynced.now())
     }
 
     fun cfgStr(k: String, d: String = "") = config.value.optString(k, d)
@@ -199,15 +342,79 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
     fun cfgBool(k: String, d: Boolean = false) = config.value.optBoolean(k, d)
     fun cfgArr(k: String): JSONArray = config.value.optJSONArray(k) ?: JSONArray()
 
+    // ------------------------------------------------------- simulatore
+    private var simFetchAt = 0L
+    private var simFlights: List<Flight> = emptyList()
+
+    private fun syncSimFromConfig() {
+        val c = config.value
+        sim.place = c.optString("place", "SUNDBYBERG")
+        sim.radius = c.optInt("radiusKm", 25)
+        sim.priority = c.optString("priority", "nearest")
+        sim.countdowns = c.optJSONArray("countdowns") ?: JSONArray()
+        if (c.has("lavaPal")) sim.lavaPal = c.optInt("lavaPal")
+    }
+
+    private fun syncSimFromBoard() {
+        val b = lastBoard
+        if (b.fx.isNotBlank()) sim.fxName = b.fx
+        sim.lavaPal = b.lavaPal
+        if (b.shown.isNotBlank() && b.shown != "message") sim.view = b.shown
+    }
+
+    private fun startSim() {
+        // sul thread principale: i comandi dell'app e il disegno non si accavallano
+        viewModelScope.launch {
+            var lastState = 0L
+            while (isActive) {
+                val c = conn.value
+                if (c == Conn.OFFLINE || c == Conn.CONNECTING) {
+                    val now = System.currentTimeMillis()
+                    frame.value = sim.render(now)
+                    if (now - lastState > 500) { lastState = now; publishSimState() }
+                    if (now - simFetchAt > 30_000) { simFetchAt = now; fetchSimFlights() }
+                    delay(40)
+                } else delay(300)
+            }
+        }
+    }
+
+    private fun fetchSimFlights() {
+        val c = config.value
+        val lat = c.optDouble("lat", 59.3617)
+        val lon = c.optDouble("lon", 17.9700)
+        val r = c.optInt("radiusKm", 25)
+        viewModelScope.launch(Dispatchers.IO) {
+            val f = SkyFetch.flights(lat, lon, r, c.optInt("altMin", 0), c.optInt("altMax", 45000)) ?: return@launch
+            simFlights = f
+            sim.flights = f
+            sim.statCount = maxOf(sim.statCount, f.size)
+        }
+    }
+
+    private fun publishSimState() {
+        val now = System.currentTimeMillis()
+        val b = lastBoard
+        state.value = b.copy(
+            view = sim.view, shown = sim.shown(now), label = "", fx = sim.fxName, lavaPal = sim.lavaPal,
+            power = sim.power, off = !sim.power, auto = b.auto, pinned = true,
+            place = config.value.optString("place", b.place), radius = config.value.optInt("radiusKm", b.radius),
+            focus = sim.focusHex, flights = if (simFlights.isNotEmpty()) simFlights else b.flights,
+            msgOn = sim.msgOn, msgLeft = sim.msgLeft(now), game = sim.game, score = sim.score, over = sim.over,
+            timerOn = sim.timerOn, timerLabel = sim.timerLabel, timerLeft = sim.timerLeft(now), timerTotal = (sim.timerTotal / 1000).toInt(),
+            statCount = maxOf(b.statCount, sim.statCount), net = true, err = "",
+        )
+    }
+
     /** Setup dal hotspot LEO-01-Setup: credenziali Wi-Fi + posizione. */
     suspend fun provision(ssid: String, pass: String, lat: Double?, lon: Double?): String = withContext(Dispatchers.IO) {
         val body = JSONObject().put("ssid", ssid).put("pass", pass)
         if (lat != null && lon != null) body.put("cfg", JSONObject().put("lat", lat).put("lon", lon))
         try {
             http.newCall(Request.Builder().url("http://192.168.4.1/api/wifi").post(body.toString().toRequestBody(JSON)).build())
-                .execute().use { if (it.isSuccessful) "ok" else "Errore ${it.code}" }
+                .execute().use { if (it.isSuccessful) "ok" else S.errorCode.now().format(it.code) }
         } catch (e: Exception) {
-            "Non trovo il display: sei collegato alla rete LEO-01-Setup?"
+            S.provisionNotFound.now()
         }
     }
 
@@ -219,10 +426,10 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
         val client = http.newBuilder().readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
         try {
             client.newCall(Request.Builder().url("http://$h/update").post(body).build()).execute().use {
-                if (it.isSuccessful) "Firmware caricato: il display si riavvia" else "Errore: ${it.body?.string()}"
+                if (it.isSuccessful) S.fwLoaded.now() else S.fwError.now() + " " + (it.body?.string() ?: "")
             }
         } catch (e: Exception) {
-            "Caricamento non riuscito: ${e.message}"
+            S.fwUploadFailed.now() + " " + (e.message ?: "")
         }
     }
 
@@ -256,7 +463,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
                         val ip = s.host?.hostAddress ?: return
                         viewModelScope.launch {
                             setHost(ip)
-                            toast.value = "Display trovato: $ip"
+                            toast.value = S.displayFound.now().format(ip)
                             stop()
                         }
                     }
@@ -270,7 +477,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
             delay(12000)
             if (discovering.value) {
                 stop()
-                if (conn.value != Conn.ONLINE) toast.value = "Display non trovato: inserisci l'IP mostrato sul pannello"
+                if (conn.value != Conn.ONLINE) toast.value = S.displayNotFound.now()
             }
         }
     }
@@ -279,7 +486,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getApplication<Application>().getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel("alerts", "Avvisi voli", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel("alerts", S.notifChannel.now(), NotificationManager.IMPORTANCE_HIGH))
         }
     }
 
@@ -302,6 +509,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         gen++
         ws?.cancel()
+        cloud.close()
     }
 
     companion object {

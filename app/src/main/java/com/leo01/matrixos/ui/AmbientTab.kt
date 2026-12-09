@@ -25,30 +25,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leo01.matrixos.data.BoardVm
+import com.leo01.matrixos.i18n.L
+import com.leo01.matrixos.i18n.S
 
-private data class Fx(val id: String, val name: String, val desc: String, val interactive: Boolean = false)
-private val FX = listOf(
-    Fx("fire", "Realistic Fireplace", "Fuoco a automa cellulare stile DOOM: braci e scintille"),
-    Fx("lava", "Thermal Lava Lamp", "Metaball 2D con galleggiamento e calore che pulsa", true),
-    Fx("aurora", "Aurora Borealis", "Tende smeraldo e viola sopra i pini innevati"),
-    Fx("ripples", "Water Ripples (Interactive)", "Equazione d'onda 2D: tocca lo schermo LED per le gocce", true),
-    Fx("nebula", "Cosmic Nebula (Interactive)", "Gas magenta e ciano, stelle cadenti: tocca per una supernova", true),
-    Fx("matrix", "Matrix Rain", "Glifi digitali verdi a cascata"),
-    Fx("plasma", "Plasma Wave", "Onde di colore ipnotiche a basso consumo"),
-    Fx("starfield", "Warp Starfield", "Volo a curvatura tra le stelle"),
+data class Fx(val id: String, val name: L, val desc: L, val color: Color)
+
+/** Screensaver disponibili sul display (stessi id del firmware). */
+val FX_LIST = listOf(
+    Fx("cats", S.fxCats, S.fxCatsDesc, C.Amber),
+    Fx("escalator", S.fxEscalator, S.fxEscalatorDesc, C.Pink),
+    Fx("koi", S.fxKoi, S.fxKoiDesc, C.Green),
+    Fx("jelly", S.fxJelly, S.fxJellyDesc, C.Cyan),
+    Fx("fire", S.fxFire, S.fxFireDesc, C.Orange),
+    Fx("lava", S.fxLava, S.fxLavaDesc, C.Red),
+    Fx("aurora", S.fxAurora, S.fxAuroraDesc, C.Green),
+    Fx("ripples", S.fxRipples, S.fxRipplesDesc, C.Cyan),
+    Fx("nebula", S.fxNebula, S.fxNebulaDesc, C.Violet),
+    Fx("matrix", S.fxMatrix, S.fxMatrixDesc, C.Green),
+    Fx("plasma", S.fxPlasma, S.fxPlasmaDesc, C.Violet),
+    Fx("starfield", S.fxStarfield, S.fxStarfieldDesc, C.Cyan),
 )
-private val LAVA = listOf("Amber", "Cyan", "Violet", "Acid")
+private val LAVA = listOf(S.lavaAmber, S.lavaCyan, S.lavaViolet, S.lavaAcid)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AmbientTab(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
     val ambientOn = st.shown == "ambient"
 
     Panel {
-        Text("Ambient Screensavers (${FX.size} modalità)", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        Text("Luce d'atmosfera serale. Gli effetti interattivi reagiscono al tocco sull'anteprima LED in alto.", color = C.Sub, fontSize = 12.sp)
+        Text(S.ambientTitle.t.format(FX_LIST.size), color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(S.ambientSub.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(6.dp))
-        FX.forEach { fx ->
+        FX_LIST.forEach { fx ->
             val onAir = ambientOn && st.fx == fx.id
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(12.dp))
@@ -57,14 +66,14 @@ fun AmbientTab(vm: BoardVm) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        MonoText(fx.name, C.Violet, 13, FontWeight.Bold)
-                        Text(fx.desc, color = C.Sub, fontSize = 12.sp, lineHeight = 15.sp)
+                        MonoText(fx.name.t, fx.color, 13, FontWeight.Bold, maxLines = 2)
+                        Text(fx.desc.t, color = C.Sub, fontSize = 12.sp, lineHeight = 15.sp)
                     }
                     Spacer(Modifier.width(8.dp))
                     ProjectOrAir(onAir) { vm.cmd("fx", "name" to fx.id) }
                 }
-                if (fx.id == "lava") Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LAVA.forEachIndexed { i, n -> Chip(n, st.lavaPal == i, C.Amber) { vm.cmd("fx", "name" to "lava", "pal" to i) } }
+                if (fx.id == "lava") FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LAVA.forEachIndexed { i, n -> Chip(n.t, st.lavaPal == i, C.Amber) { vm.cmd("fx", "name" to "lava", "pal" to i) } }
                 }
             }
         }
@@ -80,42 +89,42 @@ private fun Arcade(vm: BoardVm) {
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Retro Arcade (64×32)", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text("Gioca dal vivo sulla matrice LED qui sopra", color = C.Sub, fontSize = 12.sp)
+                Text(S.arcadeTitle.t, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(S.arcadeSub.t, color = C.Sub, fontSize = 12.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                MonoText("SCORE", C.Sub, 10)
+                MonoText(S.score.t.uppercase(), C.Sub, 10)
                 MonoText("${if (playing) st.score else 0} PTS", C.Amber, 14, FontWeight.Bold)
             }
         }
-        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("flappy" to "✈ Flappy Plane", "snake" to "🐍 Snake").forEach { (id, n) ->
-                Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(C.Card2).border(1.dp, C.Border, RoundedCornerShape(12.dp)).padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MonoText(n, C.Text, 12, FontWeight.Bold, Modifier.weight(1f), maxLines = 2)
-                    ProjectOrAir(st.shown == id) { vm.cmd("game", "name" to id) }
-                }
+        // un gioco per riga: niente nomi tagliati
+        listOf("flappy" to "✈ Flappy Plane", "snake" to "🐍 Snake").forEach { (id, n) ->
+            Row(
+                Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Card2)
+                    .border(1.dp, C.Border, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MonoText(n, C.Text, 13, FontWeight.Bold, Modifier.weight(1f))
+                ProjectOrAir(st.shown == id) { vm.cmd("game", "name" to id) }
             }
         }
-        if (st.over && playing) MonoText("GAME OVER — premi FLAP / RESTART", C.Red, 12, FontWeight.Bold, Modifier.padding(top = 8.dp))
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+        if (st.over && playing) MonoText(S.gameOver.t, C.Red, 12, FontWeight.Bold, Modifier.padding(top = 8.dp), maxLines = 2)
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 PadKey(Icons.Default.KeyboardArrowUp) { vm.cmd("key", "k" to "up") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PadKey(Icons.Default.KeyboardArrowLeft) { vm.cmd("key", "k" to "left") }
-                    MonoText("D-PAD", C.Sub, 8, modifier = Modifier.width(44.dp).padding(horizontal = 2.dp))
+                    Spacer(Modifier.width(46.dp))
                     PadKey(Icons.Default.KeyboardArrowRight) { vm.cmd("key", "k" to "right") }
                 }
                 PadKey(Icons.Default.KeyboardArrowDown) { vm.cmd("key", "k" to "down") }
             }
             Box(
-                Modifier.size(120.dp).clip(CircleShape).background(C.Orange).clickable {
+                Modifier.size(108.dp).clip(CircleShape).background(C.Orange).clickable {
                     if (!playing) vm.cmd("game", "name" to "flappy") else vm.cmd("key", "k" to "a")
                 },
                 contentAlignment = Alignment.Center,
-            ) { Text("▲\nFLAP /\nRESTART", color = Color(0xFF2A1600), fontWeight = FontWeight.Bold, fontFamily = Mono, textAlign = TextAlign.Center, fontSize = 13.sp) }
+            ) { Text("▲\n${S.flapRestart.t}", color = Color(0xFF2A1600), fontWeight = FontWeight.Bold, fontFamily = Mono, textAlign = TextAlign.Center, fontSize = 12.sp, lineHeight = 15.sp) }
         }
     }
 }

@@ -20,8 +20,6 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
@@ -51,59 +49,102 @@ object SlSites {
     }
 }
 
-/** Login Spotify con PKCE: il browser torna su http://127.0.0.1:8765/callback, dove l'app ascolta. */
+/**
+ * Login Spotify con OAuth PKCE direttamente dal browser, senza server locale:
+ * Spotify rimanda a leo01matrixos://callback, che riapre l'app (intent-filter in MainActivity).
+ */
 object SpotifyAuth {
-    const val REDIRECT = "http://127.0.0.1:8765/callback"
+    const val REDIRECT = "leo01matrixos://callback"
     private const val SCOPES = "user-read-currently-playing user-read-playback-state user-modify-playback-state"
 
-    private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    /** Ultimo ritorno dal browser in attesa di essere scambiato con il token. */
+    val pending = kotlinx.coroutines.flow.MutableStateFlow<Uri?>(null)
 
-    /** Restituisce il refresh token oppure lancia un'eccezione con il motivo. */
-    suspend fun login(ctx: Context, clientId: String): String {
-        val verifierBytes = ByteArray(48).also { SecureRandom().nextBytes(it) }
-        val verifier = b64(verifierBytes)
+    private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("spotify", Context.MODE_PRIVATE)
+
+    fun isCallback(uri: Uri?) = uri != null && uri.scheme == "leo01matrixos" && uri.host == "callback"
+
+    /** Apre la pagina di consenso di Spotify nel browser. */
+    fun start(ctx: Context, clientId: String) {
+        val verifier = b64(ByteArray(48).also { SecureRandom().nextBytes(it) })
+        val stateTok = b64(ByteArray(12).also { SecureRandom().nextBytes(it) })
         val challenge = b64(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
+        prefs(ctx).edit().putString("verifier", verifier).putString("state", stateTok).putString("client", clientId).apply()
         val url = Uri.parse("https://accounts.spotify.com/authorize").buildUpon()
             .appendQueryParameter("response_type", "code")
             .appendQueryParameter("client_id", clientId)
             .appendQueryParameter("scope", SCOPES)
             .appendQueryParameter("redirect_uri", REDIRECT)
+            .appendQueryParameter("state", stateTok)
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("code_challenge", challenge)
             .build()
-        val server = withContext(Dispatchers.IO) { ServerSocket(8765, 1, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 180_000 } }
-        try {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            val code = run {
-                withContext(Dispatchers.IO) {
-                    server.accept().use { s ->
-                        val line = s.getInputStream().bufferedReader().readLine() ?: ""
-                        val path = line.split(" ").getOrNull(1) ?: ""
-                        val q = Uri.parse("http://x$path")
-                        val ok = q.getQueryParameter("code") != null
-                        val html = "<html><body style='background:#0b0f17;color:#5ac8fa;font-family:monospace;padding:30px'>" +
-                            (if (ok) "<h2>Spotify collegato ✓</h2><p>Torna nell'app Matrix OS.</p>" else "<h2>Accesso annullato</h2>") +
-                            "</body></html>"
-                        val bytes = html.toByteArray()
-                        s.getOutputStream().write(
-                            ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray() + bytes
-                        )
-                        q.getQueryParameter("code") ?: throw IllegalStateException(q.getQueryParameter("error") ?: "accesso negato")
-                    }
-                }
-            }
-            return withContext(Dispatchers.IO) {
-                val form = FormBody.Builder()
-                    .add("grant_type", "authorization_code").add("code", code).add("redirect_uri", REDIRECT)
-                    .add("client_id", clientId).add("code_verifier", verifier).build()
-                client.newCall(Request.Builder().url("https://accounts.spotify.com/api/token").post(form).build()).execute().use {
-                    val o = JSONObject(it.body?.string() ?: "{}")
-                    o.optString("refresh_token").ifBlank { throw IllegalStateException(o.optString("error_description", "token non ricevuto")) }
-                }
-            }
-        } finally {
-            withContext(Dispatchers.IO) { try { server.close() } catch (_: Exception) {} }
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Scambia il codice del redirect con il refresh token. Restituisce (clientId, refreshToken). */
+    suspend fun finish(ctx: Context, uri: Uri): Pair<String, String> = withContext(Dispatchers.IO) {
+        val p = prefs(ctx)
+        uri.getQueryParameter("error")?.let { throw IllegalStateException(it) }
+        val code = uri.getQueryParameter("code") ?: throw IllegalStateException("code")
+        if (uri.getQueryParameter("state") != p.getString("state", null)) throw IllegalStateException("state")
+        val clientId = p.getString("client", "") ?: ""
+        val form = FormBody.Builder()
+            .add("grant_type", "authorization_code").add("code", code).add("redirect_uri", REDIRECT)
+            .add("client_id", clientId).add("code_verifier", p.getString("verifier", "") ?: "").build()
+        client.newCall(Request.Builder().url("https://accounts.spotify.com/api/token").post(form).build()).execute().use {
+            val o = JSONObject(it.body?.string() ?: "{}")
+            val rt = o.optString("refresh_token").ifBlank { throw IllegalStateException(o.optString("error_description", o.optString("error", "token"))) }
+            p.edit().remove("verifier").remove("state").apply()
+            clientId to rt
         }
+    }
+}
+
+/** Traffico aereo per l'anteprima senza display (stessa API gratuita del firmware). */
+object SkyFetch {
+    suspend fun flights(lat: Double, lon: Double, radiusKm: Int, altMin: Int, altMax: Int): List<Flight>? = withContext(Dispatchers.IO) {
+        try {
+            val nm = maxOf(1, (radiusKm / 1.852).toInt() + 1)
+            val body = client.newCall(Request.Builder().url("https://api.airplanes.live/v2/point/$lat/$lon/$nm").build())
+                .execute().use { it.body?.string() } ?: return@withContext null
+            val ac = JSONObject(body).optJSONArray("ac") ?: return@withContext emptyList()
+            val out = ArrayList<Flight>()
+            for (i in 0 until ac.length()) {
+                val a = ac.optJSONObject(i) ?: continue
+                if (!a.has("lat")) continue
+                val ground = a.optString("alt_baro") == "ground"
+                val alt = if (ground) 0 else a.optInt("alt_baro", a.optInt("alt_geom", 0))
+                if (!ground && (alt < altMin || alt > altMax)) continue
+                val la = a.optDouble("lat"); val lo = a.optDouble("lon")
+                val d = distKm(lat, lon, la, lo)
+                if (d > radiusKm) continue
+                val brg = bearing(lat, lon, la, lo)
+                val cs = a.optString("flight").trim()
+                val op = if (cs.length >= 4 && cs.take(3).all { it.isLetter() } && cs[3].isDigit()) cs.take(3) else ""
+                out += Flight(
+                    cs, cs, a.optString("hex"), a.optString("t"), a.optString("r"), op, alt,
+                    a.optInt("baro_rate", a.optInt("geom_rate", 0)), a.optDouble("gs", 0.0).toInt(),
+                    Math.round(d * 10) / 10.0, CARD[((brg + 22) % 360) / 45], a.optDouble("track", 0.0).toInt(),
+                    "", "", a.optString("squawk"), ground, Airlines.color(op), brg,
+                )
+            }
+            out.sortedBy { it.dist }
+        } catch (e: Exception) { null }
+    }
+
+    private val CARD = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+    private fun distKm(a1: Double, o1: Double, a2: Double, o2: Double): Double {
+        val r = 6371.0
+        val dLat = Math.toRadians(a2 - a1); val dLon = Math.toRadians(o2 - o1)
+        val h = Math.sin(dLat / 2).let { it * it } + Math.cos(Math.toRadians(a1)) * Math.cos(Math.toRadians(a2)) * Math.sin(dLon / 2).let { it * it }
+        return 2 * r * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
+    }
+    private fun bearing(a1: Double, o1: Double, a2: Double, o2: Double): Int {
+        val y = Math.sin(Math.toRadians(o2 - o1)) * Math.cos(Math.toRadians(a2))
+        val x = Math.cos(Math.toRadians(a1)) * Math.sin(Math.toRadians(a2)) - Math.sin(Math.toRadians(a1)) * Math.cos(Math.toRadians(a2)) * Math.cos(Math.toRadians(o2 - o1))
+        return ((Math.toDegrees(Math.atan2(y, x)).toInt()) + 360) % 360
     }
 }
 

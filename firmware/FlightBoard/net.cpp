@@ -37,6 +37,12 @@ static String stateCache = "{}";
 static SemaphoreHandle_t smux;
 
 int wsClients() { return ws.count(); }
+String stateSnapshot() {
+  xSemaphoreTake(smux, portMAX_DELAY);
+  String s = stateCache;
+  xSemaphoreGive(smux);
+  return s;
+}
 void wsPushState(const String& json) {
   xSemaphoreTake(smux, portMAX_DELAY);
   stateCache = json;
@@ -51,6 +57,7 @@ void wsPushAlert(const String& title, const String& body) {
   d["type"] = "alert"; d["title"] = title; d["body"] = body;
   String s; serializeJson(d, s);
   if (ws.count()) ws.textAll(s);
+  mqttAlert(s);
 }
 
 static uint8_t* wsBin = nullptr;

@@ -17,6 +17,8 @@ void cfgToJson(JsonObject o, bool secrets) {
   o["tz"] = cfg.tz; o["views"] = cfg.views; o["dwell"] = cfg.dwell; o["autoCycle"] = cfg.autoCycle;
   o["ntfyTopic"] = cfg.ntfyTopic; o["alertEmergency"] = cfg.alertEmergency; o["alertRare"] = cfg.alertRare;
   o["alertFav"] = cfg.alertFav; o["fx"] = cfg.fx; o["lavaPal"] = cfg.lavaPal;
+  o["mqttOn"] = cfg.mqttOn; o["mqttHost"] = cfg.mqttHost; o["mqttPort"] = cfg.mqttPort;
+  o["mqttUser"] = cfg.mqttUser; o["mqttBase"] = cfg.mqttBase;
   // array salvati come testo JSON
   JsonDocument tmp;
   if (!deserializeJson(tmp, cfg.schedule)) o["schedule"] = tmp; else o["schedule"].to<JsonArray>();
@@ -25,10 +27,12 @@ void cfgToJson(JsonObject o, bool secrets) {
   JsonDocument tmp3;
   if (!deserializeJson(tmp3, cfg.msgs)) o["msgs"] = tmp3; else o["msgs"].to<JsonArray>();
   if (secrets) {
-    o["swedaviaKey"] = cfg.swedaviaKey; o["spRefresh"] = cfg.spRefresh;
+    o["swedaviaKey"] = cfg.swedaviaKey; o["spRefresh"] = cfg.spRefresh; o["mqttPass"] = cfg.mqttPass;
   } else {
     o["hasSwedaviaKey"] = cfg.swedaviaKey.length() > 0;
     o["spotifyLinked"] = cfg.spRefresh.length() > 0 && cfg.spClientId.length() > 0;
+    o["hasMqttPass"] = cfg.mqttPass.length() > 0;
+    o["mqttConnected"] = mqttConnected();
   }
 }
 
@@ -69,6 +73,10 @@ bool cfgFromJson(JsonObjectConst o) {
   setIf(o, "ntfyTopic", cfg.ntfyTopic); setIf(o, "alertEmergency", cfg.alertEmergency);
   setIf(o, "alertRare", cfg.alertRare); setIf(o, "alertFav", cfg.alertFav);
   setIf(o, "fx", cfg.fx); setIf(o, "lavaPal", cfg.lavaPal);
+  bool mq = false;
+  mq |= setIf(o, "mqttOn", cfg.mqttOn); mq |= setIf(o, "mqttHost", cfg.mqttHost); mq |= setIf(o, "mqttPort", cfg.mqttPort);
+  mq |= setIf(o, "mqttUser", cfg.mqttUser); mq |= setIf(o, "mqttPass", cfg.mqttPass); mq |= setIf(o, "mqttBase", cfg.mqttBase);
+  if (mq) mqttCfgDirty = true;
   setArr(o, "schedule", cfg.schedule); setArr(o, "countdowns", cfg.countdowns); setArr(o, "msgs", cfg.msgs);
   cfg.bri = constrain(cfg.bri, 5, 100);
   cfg.dwell = constrain(cfg.dwell, 4, 600);
@@ -94,6 +102,7 @@ void cfgSave() {
   prefs.begin("leo01", false);
   prefs.putString("cfg", s);
   prefs.end();
+  mqttCfgPublish = true;
 }
 
 void wifiCredsSave(const String& ssid, const String& pass) {

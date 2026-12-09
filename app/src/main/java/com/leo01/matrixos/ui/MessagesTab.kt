@@ -38,6 +38,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.PixelImages
+import com.leo01.matrixos.i18n.I18n
+import com.leo01.matrixos.i18n.L
+import com.leo01.matrixos.i18n.S
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import java.io.File
@@ -49,16 +52,19 @@ import java.util.Locale
 private val LED_COLORS = listOf(0xFFFFAA00, 0xFF00C8FF, 0xFF28DC5A, 0xFFFF3C8C, 0xFFFFFFFF, 0xFFAA50FF, 0xFFFF2828).map { Color(it) }
 private fun hex(c: Color) = "#%06X".format(c.toArgb() and 0xFFFFFF)
 
-private data class Preset(val text: String, val anim: String, val color: Color, val tag: String)
+private data class Preset(val text: L, val anim: String, val color: Color)
 private val PRESETS = listOf(
-    Preset("ON MY WAY!", "plane", Color(0xFF00C8FF), "PLANE"),
-    Preset("LOVE YOU!", "heart", Color(0xFFFF3C8C), "HEART"),
-    Preset("TEA TIME?", "ticker", Color(0xFFFFAA00), "TICKER"),
-    Preset("CLEARED FOR TAKEOFF", "plane", Color(0xFF28DC5A), "PLANE"),
-    Preset("DINNER READY", "ticker", Color(0xFFFFAA00), "TICKER"),
-    Preset("GOOD NIGHT", "heart", Color(0xFFAA50FF), "HEART"),
+    Preset(S.preOnMyWay, "plane", Color(0xFF00C8FF)),
+    Preset(S.preLoveYou, "heart", Color(0xFFFF3C8C)),
+    Preset(S.preTeaTime, "ticker", Color(0xFFFFAA00)),
+    Preset(S.preCleared, "plane", Color(0xFF28DC5A)),
+    Preset(S.preDinner, "ticker", Color(0xFFFFAA00)),
+    Preset(S.preGoodNight, "heart", Color(0xFFAA50FF)),
 )
+@Composable
+private fun animName(a: String) = when (a) { "plane" -> S.animPlane.t; "heart" -> S.animHeart.t; "ticker" -> S.animTicker.t; "static" -> S.animStatic.t; else -> S.animScroll.t }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MessagesTab(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
@@ -70,18 +76,18 @@ fun MessagesTab(vm: BoardVm) {
     var at by remember { mutableStateOf<Long?>(null) }
 
     FeatureCard(
-        "Instant Message Composer", "Testo fisso o scorrevole, con colore, animazione e durata. Anche programmabile.",
+        S.composerTitle.t, S.composerSub.t,
         onAir = st.msgOn, onProject = null,
     ) {
-        SectionLabel("Testo (${text.length}/160)")
-        Field(text, { text = it.take(160) }, "Scrivi il messaggio…", Modifier.fillMaxWidth(), singleLine = false, mono = true)
-        SectionLabel("Animazione")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("scroll" to "↔ Marquee", "static" to "▣ Fisso", "plane" to "✈ Plane banner", "heart" to "♥ Pulsing heart", "ticker" to "📡 ATC ticker")
-                .forEach { (k, l) -> Chip(l, anim == k, C.Pink) { anim = k } }
+        SectionLabel(S.textCount.t.format(text.length))
+        Field(text, { text = it.take(160) }, S.writeMessage.t, Modifier.fillMaxWidth(), singleLine = false, mono = true)
+        SectionLabel(S.animation.t)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("scroll" to "↔ ", "static" to "▣ ", "plane" to "✈ ", "heart" to "♥ ", "ticker" to "📡 ")
+                .forEach { (k, ic) -> Chip(ic + animName(k), anim == k, C.Pink) { anim = k } }
         }
-        SectionLabel("Colore LED")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionLabel(S.ledColor.t)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LED_COLORS.forEach { c ->
                 Box(
                     Modifier.size(30.dp).clip(CircleShape).background(c)
@@ -89,15 +95,15 @@ fun MessagesTab(vm: BoardVm) {
                 )
             }
         }
-        SectionLabel("Durata")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionLabel(S.duration.t)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(10 to "10s", 20 to "20s", 60 to "1m", 300 to "5m", 0 to "∞").forEach { (k, l) -> Chip(l, dur == k) { dur = k } }
         }
-        SectionLabel("Quando")
+        SectionLabel(S.whenLabel.t)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Chip("Subito", at == null) { at = null }
+            Chip(S.now.t, at == null) { at = null }
             Spacer(Modifier.width(6.dp))
-            Chip(at?.let { SimpleDateFormat("dd/MM HH:mm", Locale.ITALY).format(Date(it)) } ?: "Programma…", at != null) {
+            Chip(at?.let { SimpleDateFormat("dd/MM HH:mm", I18n.locale).format(Date(it)) } ?: S.schedule.t, at != null) {
                 val now = Calendar.getInstance()
                 DatePickerDialog(ctx, { _, y, m, d ->
                     TimePickerDialog(ctx, { _, h, min ->
@@ -107,25 +113,25 @@ fun MessagesTab(vm: BoardVm) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        BigBtn(if (at == null) "PROJECT MESSAGE NOW" else "PROGRAMMA MESSAGGIO", enabled = text.isNotBlank()) {
+        BigBtn(if (at == null) S.sendMessageNow.t.uppercase() else S.scheduleMessage.t.uppercase(), enabled = text.isNotBlank()) {
             val args = arrayOf<Pair<String, Any?>>("text" to text, "color" to hex(color), "anim" to anim, "dur" to dur)
             if (at != null) vm.cmd("msg", *args, "at" to at!! / 1000) else vm.cmd("msg", *args)
-            vm.toast.value = if (at != null) "Messaggio programmato" else null
+            vm.toast.value = if (at != null) S.messageScheduled.now() else null
             at = null
         }
-        if (st.msgsPending) MonoText("Ci sono messaggi programmati in attesa.", C.Sub, 11, modifier = Modifier.padding(top = 6.dp))
+        if (st.msgsPending) Text(S.pendingMessages.t, color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
 
-        SectionLabel("Quick 1-tap presets")
+        SectionLabel(S.presets.t)
         PRESETS.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { p ->
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(C.Card2).border(1.dp, C.Border, RoundedCornerShape(12.dp))
-                            .clickable { vm.cmd("msg", "text" to p.text, "color" to hex(p.color), "anim" to p.anim, "dur" to 20) }
+                            .clickable { vm.cmd("msg", "text" to p.text.now(), "color" to hex(p.color), "anim" to p.anim, "dur" to 20) }
                             .padding(10.dp),
                     ) {
-                        MonoText(p.text, p.color, 12, FontWeight.Bold)
-                        MonoText(p.tag, C.Sub, 10)
+                        MonoText(p.text.t, p.color, 12, FontWeight.Bold, maxLines = 2)
+                        MonoText(animName(p.anim).uppercase(), C.Sub, 10)
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -136,6 +142,7 @@ fun MessagesTab(vm: BoardVm) {
     PixelStudio(vm, st.shown == "pixel")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PixelStudio(vm: BoardVm, onAir: Boolean) {
     val ctx = LocalContext.current
@@ -172,7 +179,7 @@ private fun PixelStudio(vm: BoardVm, onAir: Boolean) {
     }
 
     FeatureCard(
-        "Interactive 64×32 Pixel Art Studio", "Tocca o trascina sulla griglia per dipingere in diretta sulla matrice LED",
+        S.pixelTitle.t, S.pixelSub.t,
         onAir = onAir, onProject = { vm.sendCanvas(px.toIntArray()) },
     ) {
         Spacer(Modifier.height(10.dp))
@@ -192,25 +199,25 @@ private fun PixelStudio(vm: BoardVm, onAir: Boolean) {
                 drawRect(col, Offset(x * cell + 0.5f, y * cell + 0.5f), Size(cell - 1f, cell - 1f))
             }
         }
-        Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LED_COLORS.forEach { c ->
                 Box(
-                    Modifier.padding(end = 8.dp).size(28.dp).clip(CircleShape).background(c)
+                    Modifier.size(28.dp).clip(CircleShape).background(c)
                         .border(if (c == brush && !eraser) 3.dp else 0.dp, Color.White, CircleShape)
                         .clickable { brush = c; eraser = false },
                 )
             }
-            Chip("⌫ Gomma", eraser, C.Red) { eraser = !eraser }
         }
-        Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip("⌫ " + S.eraser.t, eraser, C.Red) { eraser = !eraser }
             Chip(if (live) "● LIVE" else "LIVE OFF", live, C.Green) { live = !live }
-            Chip("Pulisci", false) { for (i in px.indices) px[i] = 0xFF000000.toInt(); if (live) vm.cmd("pxclear") }
-            Chip("Riempi", false) { val c = brush.toArgb(); for (i in px.indices) px[i] = c; if (live) vm.cmd("pxfill", "c" to (c and 0xFFFFFF)) }
-            Chip("🖼 Da foto", false) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            Chip("💾 Salva", false) { PixelImages.save(ctx, px.toIntArray()); gallery = PixelImages.list(ctx); vm.toast.value = "Salvato in galleria" }
+            Chip(S.clear.t, false) { for (i in px.indices) px[i] = 0xFF000000.toInt(); if (live) vm.cmd("pxclear") }
+            Chip(S.fill.t, false) { val c = brush.toArgb(); for (i in px.indices) px[i] = c; if (live) vm.cmd("pxfill", "c" to (c and 0xFFFFFF)) }
+            Chip("🖼 " + S.fromPhoto.t, false) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            Chip("💾 " + S.save.t, false) { PixelImages.save(ctx, px.toIntArray()); gallery = PixelImages.list(ctx); vm.toast.value = S.savedGallery.now() }
         }
         if (gallery.isNotEmpty()) {
-            SectionLabel("Galleria")
+            SectionLabel(S.gallery.t)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 gallery.forEach { f -> GalleryThumb(f, onOpen = { a -> a.forEachIndexed { i, v -> px[i] = v }; vm.sendCanvas(a) }, onDelete = { f.delete(); gallery = PixelImages.list(ctx) }) }
             }
@@ -230,9 +237,9 @@ private fun GalleryThumb(f: File, onOpen: (IntArray) -> Unit, onDelete: () -> Un
     )
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        confirmButton = { TextButton({ confirm = false; onDelete() }) { Text("Elimina", color = C.Red) } },
-        dismissButton = { TextButton({ confirm = false }) { Text("Annulla") } },
-        title = { Text("Eliminare il disegno?") },
+        confirmButton = { TextButton({ confirm = false; onDelete() }) { Text(S.delete.t, color = C.Red) } },
+        dismissButton = { TextButton({ confirm = false }) { Text(S.cancel.t) } },
+        title = { Text(S.deleteDrawing.t) },
         containerColor = C.Card,
     )
 }

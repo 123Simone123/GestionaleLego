@@ -23,6 +23,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
+import com.leo01.matrixos.i18n.S
 
 object C {
     val Bg = Color(0xFF0B0F17)
@@ -87,7 +95,7 @@ fun OnAirChip(modifier: Modifier = Modifier) {
     ) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(C.Green))
         Spacer(Modifier.width(5.dp))
-        MonoText("ON AIR", C.Green, 10, FontWeight.Bold)
+        MonoText(S.onAir.t.uppercase(), C.Green, 10, FontWeight.Bold)
     }
 }
 
@@ -101,12 +109,17 @@ fun SmallBtn(text: String, color: Color = C.Cyan, filled: Boolean = false, modif
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
-    ) { MonoText(text, if (filled) Color(0xFF07131C) else color, 11, FontWeight.Bold) }
+    ) {
+        Text(
+            text, color = if (filled) Color(0xFF07131C) else color, fontFamily = Mono, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            maxLines = 2, textAlign = TextAlign.Center, lineHeight = 13.sp,
+        )
+    }
 }
 
 @Composable
 fun ProjectOrAir(onAir: Boolean, onProject: () -> Unit) {
-    if (onAir) OnAirChip() else SmallBtn("PROJECT", onClick = onProject)
+    if (onAir) OnAirChip() else SmallBtn(S.project.t.uppercase(), onClick = onProject)
 }
 
 @Composable
@@ -117,9 +130,14 @@ fun BigBtn(text: String, color: Color = C.Cyan, modifier: Modifier = Modifier, e
             .clip(RoundedCornerShape(12.dp))
             .background(if (enabled) color else C.Card2)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 13.dp),
+            .padding(horizontal = 12.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
-    ) { MonoText(text, if (enabled) Color(0xFF07131C) else C.Sub, 13, FontWeight.Bold) }
+    ) {
+        Text(
+            text, color = if (enabled) Color(0xFF07131C) else C.Sub, fontFamily = Mono, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            maxLines = 2, textAlign = TextAlign.Center,
+        )
+    }
 }
 
 /** Scheda funzione stile mockup: titolo, sottotitolo, PROJECT / ON AIR a destra. */
@@ -180,6 +198,105 @@ fun Field(
     )
 }
 
+/** Slider disegnato a mano: pallino sempre centrato sulla barra (niente "stacco" del Material 3). */
+@Composable
+fun NeonSlider(
+    value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit, onDone: () -> Unit = {},
+    modifier: Modifier = Modifier, color: Color = C.Cyan,
+) {
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    fun toVal(x: Float, w: Float, pad: Float) = (range.start + ((x - pad) / (w - 2 * pad)).coerceIn(0f, 1f) * (range.endInclusive - range.start))
+    Canvas(
+        modifier.fillMaxWidth().height(30.dp)
+            .pointerInput(range) { detectTapGestures { o -> change(toVal(o.x, size.width.toFloat(), 8.dp.toPx())); done() } }
+            .pointerInput(range) {
+                detectDragGestures(onDragEnd = { done() }, onDragCancel = { done() }) { ch, _ -> change(toVal(ch.position.x, size.width.toFloat(), 8.dp.toPx())) }
+            },
+    ) {
+        val r = 8.dp.toPx()
+        val y = size.height / 2
+        val x0 = r
+        val x1 = size.width - r
+        val k = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+        val tx = x0 + (x1 - x0) * k
+        val th = 4.dp.toPx()
+        drawLine(C.Card2, Offset(x0, y), Offset(x1, y), strokeWidth = th, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, Offset(x0, y), Offset(tx, y), strokeWidth = th, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawCircle(color.copy(alpha = 0.25f), r * 1.35f, Offset(tx, y))
+        drawCircle(color, r, Offset(tx, y))
+    }
+}
+
+/** Slider a due cursori (min/max) con lo stesso stile. */
+@Composable
+fun NeonRangeSlider(
+    value: ClosedFloatingPointRange<Float>, range: ClosedFloatingPointRange<Float>, step: Float,
+    onChange: (ClosedFloatingPointRange<Float>) -> Unit, onDone: () -> Unit, color: Color = C.Cyan,
+) {
+    var dragLow by remember { mutableFloatStateOf(-1f) }
+    val cur by rememberUpdatedState(value)
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    fun toVal(x: Float, w: Float, r: Float): Float {
+        val v = range.start + ((x - r) / (w - 2 * r)).coerceIn(0f, 1f) * (range.endInclusive - range.start)
+        return (Math.round(v / step) * step).coerceIn(range.start, range.endInclusive)
+    }
+    Canvas(
+        Modifier.fillMaxWidth().height(30.dp)
+            .pointerInput(range) {
+                detectDragGestures(
+                    onDragStart = { o ->
+                        val v = toVal(o.x, size.width.toFloat(), 8.dp.toPx())
+                        dragLow = if (Math.abs(v - cur.start) <= Math.abs(v - cur.endInclusive)) 1f else 0f
+                    },
+                    onDragEnd = { dragLow = -1f; done() }, onDragCancel = { dragLow = -1f; done() },
+                ) { ch, _ ->
+                    val v = toVal(ch.position.x, size.width.toFloat(), 8.dp.toPx())
+                    if (dragLow == 1f) change(minOf(v, cur.endInclusive)..cur.endInclusive)
+                    else change(cur.start..maxOf(v, cur.start))
+                }
+            },
+    ) {
+        val r = 8.dp.toPx()
+        val y = size.height / 2
+        val x0 = r
+        val x1 = size.width - r
+        fun px(v: Float) = x0 + (x1 - x0) * ((v - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+        val th = 4.dp.toPx()
+        drawLine(C.Card2, Offset(x0, y), Offset(x1, y), strokeWidth = th, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, Offset(px(value.start), y), Offset(px(value.endInclusive), y), strokeWidth = th)
+        listOf(value.start, value.endInclusive).forEach {
+            drawCircle(color.copy(alpha = 0.25f), r * 1.35f, Offset(px(it), y))
+            drawCircle(color, r, Offset(px(it), y))
+        }
+    }
+}
+
+/** Nome leggibile della vista mostrata, nella lingua scelta. */
+@Composable
+fun viewName(shown: String, fx: String = ""): String = when (shown) {
+    "radar" -> S.vRadar.t
+    "map" -> S.vMap.t
+    "watch" -> S.vWatch.t
+    "fids" -> S.vFids.t
+    "metar" -> "METAR"
+    "clock" -> S.vClock.t
+    "sl" -> S.vSl.t
+    "spotify" -> "Spotify"
+    "countdown" -> "Countdown"
+    "ticker" -> S.vTicker.t
+    "stats" -> S.vStats.t
+    "ambient" -> FX_LIST.firstOrNull { it.id == fx }?.name?.t ?: S.vAmbient.t
+    "pixel" -> S.vPixel.t
+    "message" -> S.vMessage.t
+    "timer" -> S.vTimer.t
+    "snake" -> "Snake"
+    "flappy" -> "Flappy Plane"
+    "" -> "—"
+    else -> shown
+}
+
 @Composable
 fun SwitchRow(title: String, sub: String = "", checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -212,6 +329,7 @@ fun LedMatrix(
     ) {
         val cell = size.width / 64f
         val r = cell * 0.40f
+        // nessun fotogramma: LED spenti
         for (y in 0 until 32) for (x in 0 until 64) {
             val c = Offset(x * cell + cell / 2, y * cell + cell / 2)
             val v = frame?.get(y * 64 + x) ?: 0

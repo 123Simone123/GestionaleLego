@@ -25,18 +25,22 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.Conn
+import com.leo01.matrixos.data.CloudCfg
 import com.leo01.matrixos.data.PhoneLocation
+import com.leo01.matrixos.i18n.I18n
+import com.leo01.matrixos.i18n.Lang
+import com.leo01.matrixos.i18n.L
+import com.leo01.matrixos.i18n.S
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-val ALL_VIEWS = listOf(
-    "radar" to "Radar sopra la testa", "map" to "Mini-radar tattico", "watch" to "Flight Watch", "fids" to "Tabellone FIDS",
-    "metar" to "METAR", "clock" to "Orologio & meteo", "sl" to "Trasporti SL", "spotify" to "Spotify",
-    "countdown" to "Countdown", "ticker" to "Ticker EUR/SEK", "stats" to "Statistiche cielo", "ambient" to "Ambient",
-    "pixel" to "Pixel art",
-)
-private val DAYS = listOf("L", "M", "M", "G", "V", "S", "D")
+val ALL_VIEWS = listOf("radar", "map", "watch", "fids", "metar", "clock", "sl", "spotify", "countdown", "ticker", "stats", "ambient", "pixel")
+/** Viste di default del firmware, usate finché il display non ha mai mandato la sua configurazione. */
+const val DEFAULT_VIEWS = "radar,map,metar,clock,sl,spotify"
 
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -47,6 +51,7 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(vm: BoardVm) {
     val cfg by vm.config.collectAsStateWithLifecycle()
@@ -61,40 +66,52 @@ fun SettingsScreen(vm: BoardVm) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // ---------------------------------------------------- lingua
+        Section(S.language.t) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Lang.entries.forEach { l -> Chip(l.label, I18n.lang.value == l) { I18n.set(ctx, l) } }
+            }
+        }
+
         // ------------------------------------------------ connessione
-        Section("Connessione") {
+        Section(S.connection.t) {
             var host by remember { mutableStateOf(vm.host.value) }
             MonoText(
-                when (conn) { Conn.ONLINE -> "● ONLINE · fw ${st.fw} · ${st.ip} · ${st.rssi} dBm"; Conn.CONNECTING -> "● CONNESSIONE…"; else -> "● OFFLINE" },
-                if (conn == Conn.ONLINE) C.Green else C.Amber, 11,
+                when (conn) {
+                    Conn.ONLINE -> "● ONLINE · fw ${st.fw} · ${st.ip} · ${st.rssi} dBm"
+                    Conn.CLOUD -> "● CLOUD · fw ${st.fw}"
+                    else -> "● OFFLINE · " + S.previewLabel.t.uppercase()
+                },
+                if (conn == Conn.ONLINE || conn == Conn.CLOUD) C.Green else C.Amber, 11, maxLines = 2,
             )
-            if (st.lux >= 0) MonoText("Luce stanza: %.0f lux".format(st.lux), C.Sub, 11)
+            if (st.lux >= 0) MonoText(S.roomLight.t.format(st.lux), C.Sub, 11)
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Field(host, { host = it }, "IP del display (es. 192.168.1.50)", Modifier.weight(1f))
+                Field(host, { host = it }, S.ipHint.t, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 SmallBtn("OK", filled = true) { vm.setHost(host) }
             }
             val disc by vm.discovering.collectAsStateWithLifecycle()
-            TextButton({ vm.discover() }) { Text(if (disc) "Ricerca in corso…" else "Cerca il display nella rete", color = C.Cyan) }
+            TextButton({ vm.discover() }) { Text(if (disc) S.searching.t else S.searchNetwork.t, color = C.Cyan) }
         }
 
+        CloudSection(vm)
+
         // ------------------------------------------------- rotazione
-        Section("Viste in rotazione automatica") {
-            val views = cfg.optString("views").split(",").map { it.trim() }.filter { it.isNotBlank() }
-            SwitchRow("Rotazione automatica", "Le viste si alternano da sole", cfg.optBoolean("autoCycle", true)) { vm.cmd("auto", "on" to it); save("autoCycle", it) }
+        Section(S.rotationTitle.t) {
+            val views = cfg.optString("views", DEFAULT_VIEWS).ifBlank { DEFAULT_VIEWS }.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            SwitchRow(S.autoRotation.t, S.autoRotationSub.t, cfg.optBoolean("autoCycle", true)) { vm.cmd("auto", "on" to it); save("autoCycle", it) }
             var dwell by remember(cfg) { mutableFloatStateOf(cfg.optInt("dwell", 12).toFloat()) }
-            MonoText("Durata di ogni vista: ${dwell.toInt()} s", C.Sub, 11)
-            Slider(dwell, { dwell = it }, valueRange = 4f..60f, onValueChangeFinished = { save("dwell", dwell.toInt()) },
-                colors = SliderDefaults.colors(thumbColor = C.Cyan, activeTrackColor = C.Cyan, inactiveTrackColor = C.Card2))
-            ALL_VIEWS.forEach { (id, label) ->
+            MonoText(S.dwell.t.format(dwell.toInt()), C.Sub, 11)
+            NeonSlider(dwell, 4f..60f, onChange = { dwell = it }, onDone = { save("dwell", dwell.toInt()) })
+            ALL_VIEWS.forEach { id ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(id in views, { on ->
                         val n = if (on) views + id else views - id
                         // mantiene l'ordine della lista completa
-                        val ordered = ALL_VIEWS.map { it.first }.filter { it in n }
+                        val ordered = ALL_VIEWS.filter { it in n }
                         save("views", ordered.joinToString(","))
                     }, colors = CheckboxDefaults.colors(checkedColor = C.Cyan))
-                    Text(label, color = C.Text, fontSize = 14.sp)
+                    Text(viewName(id), color = C.Text, fontSize = 14.sp)
                 }
             }
         }
@@ -102,90 +119,80 @@ fun SettingsScreen(vm: BoardVm) {
         ScheduleSection(vm)
 
         // ---------------------------------------------------- display
-        Section("Display & sensori") {
-            SwitchRow("Auto-dimming", "Luminosità in base al sensore VEML7700", cfg.optBoolean("autoDim", true)) { save("autoDim", it) }
+        Section(S.displaySensors.t) {
+            SwitchRow("Auto-dimming", S.autoDimSub.t, cfg.optBoolean("autoDim", true)) { save("autoDim", it) }
             var lux by remember(cfg) { mutableFloatStateOf(cfg.optInt("nightLux", 3).toFloat()) }
-            MonoText("Soglia Cockpit Notturno: ${lux.toInt()} lux", C.Sub, 11)
-            Slider(lux, { lux = it }, valueRange = 0f..50f, onValueChangeFinished = { save("nightLux", lux.toInt()) },
-                colors = SliderDefaults.colors(thumbColor = C.Red, activeTrackColor = C.Red, inactiveTrackColor = C.Card2))
-            MonoText("Al buio il display…", C.Sub, 11)
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MonoText(S.nightThreshold.t.format(lux.toInt()), C.Sub, 11)
+            NeonSlider(lux, 0f..50f, onChange = { lux = it }, onDone = { save("nightLux", lux.toInt()) }, color = C.Red)
+            MonoText(S.inTheDark.t, C.Sub, 11)
+            FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val nm = cfg.optString("nightMode", "red")
-                Chip("Rosso tenue", nm == "red", C.Red) { save("nightMode", "red") }
-                Chip("Si spegne", nm == "off", C.Red) { save("nightMode", "off") }
-                Chip("Normale", nm == "none") { save("nightMode", "none") }
+                Chip(S.dimRed.t, nm == "red", C.Red) { save("nightMode", "red") }
+                Chip(S.turnsOff.t, nm == "off", C.Red) { save("nightMode", "off") }
+                Chip(S.normal.t, nm == "none") { save("nightMode", "none") }
             }
             Sep()
-            SwitchRow("Auto-rotazione 180°", "Accelerometro LIS3DH: capovolgi il pannello", cfg.optBoolean("autoRotate", true)) { save("autoRotate", it) }
-            SwitchRow("Ruota 180° ora", "", cfg.optBoolean("rotate180")) { save("rotate180", it) }
-            SwitchRow("Tap sulla scocca", "Tocco = vista successiva, doppio tocco = risveglia", cfg.optBoolean("tap", true)) { save("tap", it) }
-            MonoText("Tasti: UP/DOWN cambiano vista · UP lungo = blocca vista · DOWN lungo = spegni · entrambi = aggiorna (5 s = hotspot setup)", C.Sub, 10, maxLines = 4, modifier = Modifier.padding(top = 6.dp))
+            SwitchRow(S.autoRotate.t, S.autoRotateSub.t, cfg.optBoolean("autoRotate", true)) { save("autoRotate", it) }
+            SwitchRow(S.rotateNow.t, "", cfg.optBoolean("rotate180")) { save("rotate180", it) }
+            SwitchRow(S.tapCase.t, S.tapCaseSub.t, cfg.optBoolean("tap", true)) { save("tap", it) }
+            Text(S.buttonsHelp.t, color = C.Sub, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 6.dp))
         }
 
         // ------------------------------------------------------ avvisi
-        Section("Avvisi & preferiti") {
-            Text(
-                "Con l'app aperta ricevi le notifiche dal display. Per riceverle sempre (anche fuori casa) installa l'app gratuita ntfy e iscriviti allo stesso argomento.",
-                color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp,
-            )
+        Section(S.alertsTitle.t) {
+            Text(S.alertsSub.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp)
             var topic by remember(cfg) { mutableStateOf(cfg.optString("ntfyTopic")) }
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Field(topic, { topic = it.filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' } }, "argomento ntfy (es. leo01-tuonome)", Modifier.weight(1f))
+                Field(topic, { topic = it.filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' } }, S.ntfyHint.t, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                SmallBtn("SALVA") { save("ntfyTopic", topic, "Salvato") }
+                SmallBtn(S.save.t.uppercase()) { save("ntfyTopic", topic, S.saved.now()) }
             }
-            SwitchRow("Squawk d'emergenza (7700/7600/7500)", checked = cfg.optBoolean("alertEmergency", true)) { save("alertEmergency", it) }
-            SwitchRow("Widebody e aerei rari", checked = cfg.optBoolean("alertRare", true)) { save("alertRare", it) }
-            SwitchRow("Voli preferiti", checked = cfg.optBoolean("alertFav", true)) { save("alertFav", it) }
-            ListField("Voli preferiti (callsign)", "favFlights", cfg.optString("favFlights"), "SAS1420, NOZ4AL", vm)
-            ListField("Compagnie preferite (ICAO)", "favAirlines", cfg.optString("favAirlines"), "SAS, NOZ, FIN", vm)
-            ListField("Tipi rari", "rareTypes", cfg.optString("rareTypes"), "A359, B77W, A388", vm)
+            SwitchRow(S.alertEmergency.t, checked = cfg.optBoolean("alertEmergency", true)) { save("alertEmergency", it) }
+            SwitchRow(S.alertRare.t, checked = cfg.optBoolean("alertRare", true)) { save("alertRare", it) }
+            SwitchRow(S.alertFav.t, checked = cfg.optBoolean("alertFav", true)) { save("alertFav", it) }
+            ListField(S.favFlights.t, "favFlights", cfg.optString("favFlights"), "SAS1420, NOZ4AL", vm)
+            ListField(S.favAirlines.t, "favAirlines", cfg.optString("favAirlines"), "SAS, NOZ, FIN", vm)
+            ListField(S.rareTypes.t, "rareTypes", cfg.optString("rareTypes"), "A359, B77W, A388", vm)
         }
 
         // ---------------------------------------------------- aeroporti
-        Section("Aeroporti & dati") {
-            ListField("METAR (codici ICAO)", "metarIds", cfg.optString("metarIds", "ESSA,ESSB"), "ESSA,ESSB", vm)
-            MonoText("Tabellone FIDS", C.Sub, 11, modifier = Modifier.padding(top = 8.dp))
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Section(S.airportsTitle.t) {
+            ListField(S.metarCodes.t, "metarIds", cfg.optString("metarIds", "ESSA,ESSB"), "ESSA,ESSB", vm)
+            MonoText(S.fidsBoard.t, C.Sub, 11, modifier = Modifier.padding(top = 8.dp))
+            FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("ARN", "BMA", "GOT", "MMX").forEach { a -> Chip(a, cfg.optString("fidsAirport", "ARN") == a) { save("fidsAirport", a) } }
             }
             var key by remember { mutableStateOf("") }
-            Text(
-                "Il tabellone usa l'API FlightInfo di Swedavia: registrati gratis su apideveloper.swedavia.se, iscriviti al prodotto FlightInfo e incolla la chiave.",
-                color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 8.dp),
-            )
-            TextButton({ uri.openUri("https://apideveloper.swedavia.se/") }) { Text("Apri il portale Swedavia", color = C.Cyan) }
+            Text(S.swedaviaHelp.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 8.dp))
+            TextButton({ uri.openUri("https://apideveloper.swedavia.se/") }) { Text(S.openSwedavia.t, color = C.Cyan) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Field(key, { key = it.trim() }, if (cfg.optBoolean("hasSwedaviaKey")) "Chiave salvata ✓" else "Subscription key", Modifier.weight(1f))
+                Field(key, { key = it.trim() }, if (cfg.optBoolean("hasSwedaviaKey")) S.keySaved.t + " ✓" else "Subscription key", Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                SmallBtn("SALVA") { if (key.isNotBlank()) { vm.saveConfig(JSONObject().put("swedaviaKey", key).put("hasSwedaviaKey", true), "Chiave salvata"); key = "" } }
+                SmallBtn(S.save.t.uppercase()) { if (key.isNotBlank()) { vm.saveConfig(JSONObject().put("swedaviaKey", key).put("hasSwedaviaKey", true), S.keySaved.now()); key = "" } }
             }
         }
 
         // ---------------------------------------------------- firmware
-        Section("Firmware (OTA)") {
-            MonoText("Versione sul display: ${st.fw.ifBlank { "?" }}", C.Sub, 11)
-            Text(
-                "Scarica FlightBoard-N.bin dalla pagina Releases del repository, poi caricalo qui: il display si aggiorna via Wi-Fi senza aprire la scocca.",
-                color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 4.dp),
-            )
-            TextButton({ uri.openUri("https://github.com/123Simone123/GestionaleLego/releases") }) { Text("Apri Releases su GitHub", color = C.Cyan) }
+        Section(S.firmwareTitle.t) {
+            MonoText(S.fwVersion.t.format(st.fw.ifBlank { "?" }), C.Sub, 11)
+            Text(S.fwHelp.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 4.dp))
+            TextButton({ uri.openUri("https://github.com/123Simone123/GestionaleLego/releases") }) { Text(S.openReleases.t, color = C.Cyan) }
             var busy by remember { mutableStateOf(false) }
             val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
                 if (u != null) {
                     busy = true
                     scope.launch {
                         val bytes = ctx.contentResolver.openInputStream(u)?.use { it.readBytes() }
-                        vm.toast.value = if (bytes == null || bytes.size < 100_000) "File non valido" else vm.uploadFirmware(bytes)
+                        vm.toast.value = if (bytes == null || bytes.size < 100_000) S.invalidFile.now() else vm.uploadFirmware(bytes)
                         busy = false
                     }
                 }
             }
-            BigBtn(if (busy) "CARICAMENTO…" else "CARICA FIRMWARE .BIN", enabled = !busy && conn == Conn.ONLINE) { pick.launch(arrayOf("*/*")) }
+            BigBtn(if (busy) S.uploading.t.uppercase() else S.uploadFw.t.uppercase(), enabled = !busy && conn == Conn.ONLINE) { pick.launch(arrayOf("*/*")) }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallBtn("RIAVVIA DISPLAY", C.Amber) { vm.cmd("reboot") }
-                SmallBtn("MODALITÀ SETUP WI-FI", C.Red) { vm.cmd("setup") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallBtn(S.reboot.t.uppercase(), C.Amber) { vm.cmd("reboot") }
+                SmallBtn(S.wifiSetupMode.t.uppercase(), C.Red) { vm.cmd("setup") }
             }
         }
     }
@@ -198,12 +205,14 @@ private fun ListField(label: String, key: String, value: String, ph: String, vm:
     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Field(v, { v = it.uppercase() }, ph, Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
-        SmallBtn("SALVA") { vm.saveConfig(JSONObject().put(key, v.replace(" ", "")), "Salvato") }
+        SmallBtn(S.save.t.uppercase()) { vm.saveConfig(JSONObject().put(key, v.replace(" ", "")), S.saved.now()) }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleSection(vm: BoardVm) {
+    val DAYS = S.daysLetters.t.split(",")
     val cfg by vm.config.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val arr = cfg.optJSONArray("schedule") ?: JSONArray()
@@ -217,12 +226,12 @@ private fun ScheduleSection(vm: BoardVm) {
         TimePickerDialog(ctx, { _, h, m -> set("%02d:%02d".format(h, m)) }, cur.take(2).toInt(), cur.takeLast(2).toInt(), true).show()
     }
 
-    Section("Programmazione oraria") {
-        Text("Cambia modalità in base all'ora e al giorno. Vince la prima fascia che corrisponde.", color = C.Sub, fontSize = 12.sp)
+    Section(S.scheduleTitle.t) {
+        Text(S.scheduleSub.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp)
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val d = o.optString("d").map { c -> DAYS.getOrNull(c.digitToInt() - 1) ?: "?" }.joinToString("")
-            val v = o.optString("v").let { if (it == "night") "Cockpit notturno" else if (it == "off") "Spento" else it }
+            val v = o.optString("v").let { if (it == "night") S.cockpitNight.t else if (it == "off") S.off.t else it }
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     MonoText("${o.optString("s")}–${o.optString("e")}  $d", C.Text, 12, FontWeight.Bold)
@@ -236,36 +245,37 @@ private fun ScheduleSection(vm: BoardVm) {
             }
         }
         Sep()
-        MonoText("NUOVA FASCIA", C.Sub, 10)
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        MonoText(S.newSlot.t.uppercase(), C.Sub, 10)
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DAYS.forEachIndexed { i, l -> Chip(l, (i + 1) in days) { days = if ((i + 1) in days) days - (i + 1) else days + (i + 1) } }
         }
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Chip("Da $start", true) { pickTime(start) { start = it } }
-            Chip("A $end", true) { pickTime(end) { end = it } }
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip(S.from.t + " $start", true) { pickTime(start) { start = it } }
+            Chip(S.to.t + " $end", true) { pickTime(end) { end = it } }
         }
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip("Viste", mode == "views") { mode = "views" }
-            Chip("Cockpit notturno", mode == "night", C.Red) { mode = "night" }
-            Chip("Spento", mode == "off", C.Red) { mode = "off" }
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip(S.views.t, mode == "views") { mode = "views" }
+            Chip(S.cockpitNight.t, mode == "night", C.Red) { mode = "night" }
+            Chip(S.off.t, mode == "off", C.Red) { mode = "off" }
         }
         if (mode == "views") Column(Modifier.padding(top = 4.dp)) {
             ALL_VIEWS.chunked(2).forEach { row ->
                 Row {
-                    row.forEach { (id, label) ->
+                    row.forEach { id ->
                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(id in views, { views = if (it) views + id else views - id }, colors = CheckboxDefaults.colors(checkedColor = C.Cyan))
-                            Text(label, color = C.Text, fontSize = 12.sp, maxLines = 1)
+                            Text(viewName(id), color = C.Text, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp)
                         }
                     }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
-        BigBtn("AGGIUNGI FASCIA", enabled = days.isNotEmpty() && (mode != "views" || views.isNotEmpty())) {
-            val v = if (mode == "views") ALL_VIEWS.map { it.first }.filter { it in views }.joinToString(",") else mode
+        BigBtn(S.addSlot.t.uppercase(), enabled = days.isNotEmpty() && (mode != "views" || views.isNotEmpty())) {
+            val v = if (mode == "views") ALL_VIEWS.filter { it in views }.joinToString(",") else mode
             val slot = JSONObject().put("d", days.sorted().joinToString("")).put("s", start).put("e", end).put("v", v)
-            vm.saveConfig(JSONObject().put("schedule", JSONArray(arr.toString()).put(slot)), "Fascia aggiunta")
+            vm.saveConfig(JSONObject().put("schedule", JSONArray(arr.toString()).put(slot)), S.slotAdded.now())
         }
     }
 }
@@ -290,46 +300,95 @@ fun SetupScreen(vm: BoardVm, onDone: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Section("Display già sul Wi-Fi di casa") {
-            Text("Il display mostra il suo indirizzo IP all'accensione. L'app può anche trovarlo da sola.", color = C.Sub, fontSize = 12.sp)
+        Section(S.alreadyOnWifi.t) {
+            Text(S.alreadyOnWifiSub.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(8.dp))
-            BigBtn(if (disc) "RICERCA IN CORSO…" else "CERCA AUTOMATICAMENTE", enabled = !disc) { vm.discover() }
+            BigBtn(if (disc) S.searching.t.uppercase() else S.searchAuto.t.uppercase(), enabled = !disc) { vm.discover() }
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Field(host, { host = it }, "oppure IP: 192.168.1.50", Modifier.weight(1f))
+                Field(host, { host = it }, S.orIp.t, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                SmallBtn("COLLEGA", filled = true) { vm.setHost(host) }
+                SmallBtn(S.connectShort.t.uppercase(), filled = true) { vm.setHost(host) }
             }
-            if (conn == Conn.ONLINE) MonoText("● Collegato", C.Green, 12, FontWeight.Bold, Modifier.padding(top = 6.dp))
+            if (conn == Conn.ONLINE) MonoText("● " + S.connected.t, C.Green, 12, FontWeight.Bold, Modifier.padding(top = 6.dp))
         }
 
-        Section("Nuovo display (primo avvio)") {
-            Text(
-                "1. Accendi il display: senza rete crea l'hotspot LEO-01-Setup (testo sul pannello).\n" +
-                    "2. Collega il telefono alla rete Wi-Fi LEO-01-Setup.\n" +
-                    "3. Inserisci qui il Wi-Fi di casa (2.4 GHz) e premi INVIA.\n" +
-                    "4. Torna sul Wi-Fi di casa e premi CERCA AUTOMATICAMENTE.",
-                color = C.Sub, fontSize = 13.sp, lineHeight = 19.sp,
-            )
-            TextButton({ ctx.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }) { Text("Apri impostazioni Wi-Fi", color = C.Cyan) }
-            Field(ssid, { ssid = it }, "Nome rete di casa (SSID)", Modifier.fillMaxWidth(), mono = false)
+        Section(S.newDisplay.t) {
+            Text(S.newDisplaySteps.t, color = C.Sub, fontSize = 13.sp, lineHeight = 19.sp)
+            TextButton({ ctx.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }) { Text(S.openWifiSettings.t, color = C.Cyan) }
+            Field(ssid, { ssid = it }, S.ssidHint.t, Modifier.fillMaxWidth(), mono = false)
             Spacer(Modifier.height(6.dp))
-            Field(pass, { pass = it }, "Password Wi-Fi", Modifier.fillMaxWidth(), mono = false)
-            SwitchRow("Invia anche la mia posizione", "Centra il radar su dove ti trovi ora", sendLoc) {
+            Field(pass, { pass = it }, S.wifiPassword.t, Modifier.fillMaxWidth(), mono = false)
+            SwitchRow(S.sendLocation.t, S.sendLocationSub.t, sendLoc) {
                 sendLoc = it
                 if (it && ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED)
                     perm.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             }
             Spacer(Modifier.height(6.dp))
-            BigBtn(if (busy) "INVIO…" else "INVIA AL DISPLAY", enabled = ssid.isNotBlank() && !busy) {
+            BigBtn(if (busy) S.sending.t.uppercase() else S.sendToDisplay.t.uppercase(), enabled = ssid.isNotBlank() && !busy) {
                 busy = true
                 scope.launch {
                     val loc = if (sendLoc) PhoneLocation.get(ctx) else null
                     result = vm.provision(ssid, pass, loc?.latitude, loc?.longitude)
                     busy = false
-                    vm.toast.value = if (result == "ok") "Fatto! Il display si riavvia sul Wi-Fi di casa" else result
+                    vm.toast.value = if (result == "ok") S.provisionDone.now() else result
                 }
             }
-            if (result == "ok") MonoText("✓ Credenziali inviate. Ora ricollega il telefono al Wi-Fi di casa.", C.Green, 12, maxLines = 3, modifier = Modifier.padding(top = 8.dp))
+            if (result == "ok") Text("✓ " + S.credsSent.t, color = C.Green, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         }
+    }
+}
+
+/** Cloud MQTT (EMQX): comandi al display anche fuori casa. */
+@Composable
+private fun CloudSection(vm: BoardVm) {
+    val cc by vm.cloudCfg.collectAsStateWithLifecycle()
+    val conn by vm.conn.collectAsStateWithLifecycle()
+    val link by vm.cloudLink.collectAsStateWithLifecycle()
+    val cfg by vm.config.collectAsStateWithLifecycle()
+    val uri = LocalUriHandler.current
+    var on by remember(cc) { mutableStateOf(cc.on) }
+    var host by remember(cc) { mutableStateOf(cc.host) }
+    var port by remember(cc) { mutableStateOf(cc.port.toString()) }
+    var user by remember(cc) { mutableStateOf(cc.user) }
+    var pass by remember(cc) { mutableStateOf(cc.pass) }
+    var base by remember(cc) { mutableStateOf(cc.base) }
+
+    Section(S.cloudTitle.t) {
+        Text(S.cloudSub.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp)
+        val status = when {
+            conn == Conn.CLOUD -> "● " + S.cloudActive.t
+            link -> "● " + S.cloudBrokerOnly.t
+            cc.usable && vm.cloudError().isNotBlank() -> "● " + S.cloudError.t + ": " + vm.cloudError()
+            else -> "● " + S.cloudOff.t
+        }
+        MonoText(status, if (conn == Conn.CLOUD) C.Green else if (link) C.Amber else C.Sub, 11, maxLines = 3, modifier = Modifier.padding(top = 6.dp))
+        if (cfg.optBoolean("mqttConnected")) MonoText("● " + S.cloudBoardOk.t, C.Green, 11, maxLines = 2)
+        TextButton({ uri.openUri("https://www.emqx.com/en/cloud/serverless-mqtt") }) { Text(S.openEmqx.t, color = C.Cyan) }
+        SwitchRow(S.cloudEnable.t, "", on) { on = it }
+        Field(host, { host = it.trim() }, "xxxxxx.ala.eu-central-1.emqxsl.com", Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Field(port, { port = it.filter { c -> c.isDigit() }.take(5) }, "8883", Modifier.width(100.dp))
+            Spacer(Modifier.width(8.dp))
+            Field(user, { user = it.trim() }, S.cloudUser.t, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            pass, { pass = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(S.cloudPass.t, color = C.Sub, fontSize = 13.sp) },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = C.Cyan, unfocusedBorderColor = C.Border, focusedContainerColor = C.Bg, unfocusedContainerColor = C.Bg),
+        )
+        Spacer(Modifier.height(6.dp))
+        MonoText(S.cloudTopic.t, C.Sub, 10)
+        Field(base, { base = it.trim() }, "leo01/…", Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        val c = CloudCfg(on, host, port.toIntOrNull() ?: 8883, user, pass, base)
+        BigBtn(S.cloudSave.t.uppercase(), enabled = !on || (host.isNotBlank() && base.isNotBlank())) {
+            vm.saveCloud(c, sendToBoard = conn == Conn.ONLINE || conn == Conn.CLOUD)
+        }
+        if (conn != Conn.ONLINE) Text(S.cloudNeedHome.t, color = C.Sub, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }

@@ -211,6 +211,7 @@ static void fxStarfield(uint32_t now) {
 }
 
 void fxRender(const String& n, uint32_t now) {
+  if (fx2Render(n, now)) return;
   if (n == "fire") fxFire(now);
   else if (n == "matrix") fxMatrix(now);
   else if (n == "aurora") fxAurora(now);
@@ -224,6 +225,7 @@ void fxRender(const String& n, uint32_t now) {
 
 void fxTap(int x, int y) {
   x = constrain(x, 1, MW - 2); y = constrain(y, 1, MH - 2);
+  if (fx2Tap(cfg.fx, x, y)) return;
   if (cfg.fx == "ripples") dropAt(x, y, 1200);
   else if (cfg.fx == "nebula") nova = {x, y, millis()};
   else if (cfg.fx == "lava") { balls[random(5)].x = x; }

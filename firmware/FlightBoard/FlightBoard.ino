@@ -193,6 +193,7 @@ String buildState() {
   d["focus"] = ui.focusHex;
   d["views"] = cfg.views;
   d["sched"] = ui.schedViews.length() ? ui.schedViews : ui.schedMode;
+  d["cloud"] = mqttConnected();
   {
     Lock l;
     d["net"] = D.netOk;
@@ -369,7 +370,7 @@ static void updateLed() {
   { Lock l; noFlights = D.flights.empty(); err = !D.netOk && D.flightsAt == 0 ? false : !D.netOk; }
   if (ui.apMode) statusLed(0xFF00FF);
   else if (WiFi.status() != WL_CONNECTED || err) statusLed(0xFF0000);
-  else if (wsClients() > 0) statusLed(0x0040FF);
+  else if (wsClients() > 0 || mqttConnected()) statusLed(0x0040FF);
   else if (noFlights) statusLed(0xFF8000);
   else statusLed(0x00FF00);
 }
@@ -387,6 +388,7 @@ void setup() {
   pushToMatrix(false);
   netBegin();
   fetchBegin();
+  mqttBegin();
   ui.viewSince = millis();
   std::vector<String> vs;
   viewsList(vs);

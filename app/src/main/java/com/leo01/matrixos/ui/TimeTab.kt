@@ -24,6 +24,8 @@ import coil.compose.AsyncImage
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.SlSites
 import com.leo01.matrixos.data.SpotifyAuth
+import com.leo01.matrixos.i18n.I18n
+import com.leo01.matrixos.i18n.S
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,19 +34,21 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+@Composable
 private fun wxText(code: Int) = when {
-    code == 0 -> "Sereno"
-    code <= 2 -> "Poco nuvoloso"
-    code == 3 -> "Coperto"
-    code == 45 || code == 48 -> "Nebbia"
-    code <= 57 -> "Pioviggine"
-    code <= 67 -> "Pioggia"
-    code <= 77 -> "Neve"
-    code <= 82 -> "Rovesci"
-    code <= 86 -> "Rovesci di neve"
-    else -> "Temporale"
+    code == 0 -> S.wxClear.t
+    code <= 2 -> S.wxPartly.t
+    code == 3 -> S.wxOvercast.t
+    code == 45 || code == 48 -> S.wxFog.t
+    code <= 57 -> S.wxDrizzle.t
+    code <= 67 -> S.wxRain.t
+    code <= 77 -> S.wxSnow.t
+    code <= 82 -> S.wxShowers.t
+    code <= 86 -> S.wxSnowShowers.t
+    else -> S.wxThunder.t
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TimeTab(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
@@ -54,32 +58,32 @@ fun TimeTab(vm: BoardVm) {
     SpotifyCard(vm)
 
     FeatureCard(
-        "Orologio & Meteo", if (st.wxOk) "%.0f°C (percepiti %.0f°) · %s · alba %s / tramonto %s".format(st.wxT, st.wxF, wxText(st.wxCode), st.sunrise, st.sunset) else "Ora NTP, data e icone meteo animate",
+        S.clockTitle.t, if (st.wxOk) S.clockWx.t.format(st.wxT, st.wxF, wxText(st.wxCode), st.sunrise, st.sunset) else S.clockSub.t,
         onAir = shown == "clock", onProject = { vm.cmd("view", "v" to "clock") },
     )
 
     CountdownCard(vm)
 
     FeatureCard(
-        "Pomodoro & Timer cucina", if (st.timerOn) "${st.timerLabel}: ${st.timerLeft / 60}:%02d rimasti".format(st.timerLeft % 60) else "Barra grafica e lampeggio morbido al termine",
+        S.timerTitle.t, if (st.timerOn) S.timerLeft.t.format(st.timerLabel, st.timerLeft / 60, st.timerLeft % 60) else S.timerSub.t,
         onAir = shown == "timer", onProject = null,
     ) {
-        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip("🍅 25 min", false, C.Red) { vm.cmd("timer", "sec" to 1500, "label" to "POMODORO") }
-            Chip("☕ 5 min", false, C.Green) { vm.cmd("timer", "sec" to 300, "label" to "PAUSA") }
-            Chip("🥚 10 min", false, C.Amber) { vm.cmd("timer", "sec" to 600, "label" to "CUCINA") }
+            Chip("☕ 5 min", false, C.Green) { vm.cmd("timer", "sec" to 300, "label" to S.tBreak.now().uppercase()) }
+            Chip("🥚 10 min", false, C.Amber) { vm.cmd("timer", "sec" to 600, "label" to S.tKitchen.now().uppercase()) }
         }
         var mins by remember { mutableStateOf("") }
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Field(mins, { mins = it.filter { c -> c.isDigit() }.take(3) }, "Minuti", Modifier.weight(1f))
+            Field(mins, { mins = it.filter { c -> c.isDigit() }.take(3) }, S.minutes.t, Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            SmallBtn("AVVIA", filled = true) { mins.toIntOrNull()?.let { vm.cmd("timer", "sec" to it * 60, "label" to "TIMER") } }
+            SmallBtn(S.start.t.uppercase(), filled = true) { mins.toIntOrNull()?.let { vm.cmd("timer", "sec" to it * 60, "label" to "TIMER") } }
             if (st.timerOn) { Spacer(Modifier.width(6.dp)); SmallBtn("STOP", C.Red) { vm.cmd("timerstop") } }
         }
     }
 
     FeatureCard(
-        "Ticker EUR/SEK", if (st.eurSek > 0) "1 EUR = %.3f SEK · con le statistiche del cielo".format(st.eurSek) else "Cambio in tempo reale (Frankfurter)",
+        S.tickerTitle.t, if (st.eurSek > 0) S.tickerRate.t.format(st.eurSek) else S.tickerSub.t,
         onAir = shown == "ticker", onProject = { vm.cmd("view", "v" to "ticker") },
     )
 }
@@ -92,11 +96,11 @@ private fun SlCard(vm: BoardVm) {
     var results by remember { mutableStateOf<List<SlSites.Site>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     FeatureCard(
-        "SL Public Transit — ${st.slSite}", "Pendeltåg, tunnelbana, tvärbana e bus in tempo reale",
+        S.slTitle.t + if (st.slSite.isNotBlank()) " — ${st.slSite}" else "", S.slSub.t,
         onAir = st.shown == "sl", onProject = { vm.cmd("view", "v" to "sl") },
     ) {
         Spacer(Modifier.height(8.dp))
-        if (st.sl.isEmpty()) MonoText(st.slErr.ifBlank { "Nessuna partenza" }, C.Sub, 12)
+        if (st.sl.isEmpty()) MonoText(st.slErr.ifBlank { S.noDepartures.t }, C.Sub, 12)
         st.sl.take(6).forEach { r ->
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(38.dp).clip(RoundedCornerShape(4.dp)).background(Color(r.color)).padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
@@ -107,14 +111,14 @@ private fun SlCard(vm: BoardVm) {
                 MonoText(r.disp, C.Amber, 12, FontWeight.Bold)
             }
         }
-        SectionLabel("Cambia fermata")
+        SectionLabel(S.changeStop.t)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Field(q, { q = it }, "Cerca stazione (es. Sundbyberg)", Modifier.weight(1f), mono = false)
+            Field(q, { q = it }, S.searchStation.t, Modifier.weight(1f), mono = false)
             Spacer(Modifier.width(8.dp))
-            SmallBtn(if (searching) "…" else "CERCA") {
+            SmallBtn(if (searching) "…" else S.search.t.uppercase()) {
                 searching = true
                 scope.launch {
-                    results = try { SlSites.search(q) } catch (e: Exception) { vm.toast.value = "Ricerca SL non riuscita"; emptyList() }
+                    results = try { SlSites.search(q) } catch (e: Exception) { vm.toast.value = S.slSearchFailed.now(); emptyList() }
                     searching = false
                 }
             }
@@ -123,7 +127,7 @@ private fun SlCard(vm: BoardVm) {
             Text(
                 s.name, color = C.Cyan, fontSize = 14.sp,
                 modifier = Modifier.fillMaxWidth().clickable {
-                    vm.saveConfig(JSONObject().put("slSiteId", s.id).put("slSiteName", s.name), "Fermata: ${s.name}")
+                    vm.saveConfig(JSONObject().put("slSiteId", s.id).put("slSiteName", s.name), S.stopSet.now().format(s.name))
                     results = emptyList(); q = ""
                 }.padding(vertical = 8.dp),
             )
@@ -143,7 +147,7 @@ private fun SpotifyCard(vm: BoardVm) {
     val linked = cfg.optBoolean("spotifyLinked") || st.spCfg
 
     FeatureCard(
-        "Spotify Now Playing", "Copertina in pixel-art 32×32, titolo scorrevole, equalizzatore e avanzamento",
+        "Spotify Now Playing", S.spotifySub.t,
         onAir = st.shown == "spotify", onProject = { vm.cmd("view", "v" to "spotify") }, live = st.spPlay,
     ) {
         if (st.spOn) {
@@ -168,41 +172,31 @@ private fun SpotifyCard(vm: BoardVm) {
                 IconButton({ vm.cmd("sp", "a" to "next") }) { Icon(Icons.Default.SkipNext, null, tint = C.Text) }
             }
         } else if (linked) {
-            MonoText("Collegato · niente in riproduzione", C.Sub, 12, modifier = Modifier.padding(top = 8.dp))
+            MonoText(S.spotifyIdle.t, C.Sub, 12, modifier = Modifier.padding(top = 8.dp))
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            if (linked) "Ricollega account Spotify" else "Collega Spotify",
+            if (linked) S.spotifyRelink.t else S.spotifyLink.t,
             color = C.Green, fontSize = 13.sp, modifier = Modifier.clickable { showSetup = !showSetup }.padding(vertical = 6.dp),
         )
         if (showSetup || (!linked && clientId.isBlank())) {
-            Text(
-                "1) Crea un'app gratuita su developer.spotify.com (Web API).\n" +
-                    "2) Come Redirect URI aggiungi esattamente: ${SpotifyAuth.REDIRECT}\n" +
-                    "3) Incolla qui il Client ID e premi COLLEGA.",
-                color = C.Sub, fontSize = 12.sp, lineHeight = 17.sp,
-            )
-            TextButton({ uri.openUri("https://developer.spotify.com/dashboard") }) { Text("Apri Spotify Developer Dashboard", color = C.Cyan) }
+            Text(S.spotifySteps.t.format(SpotifyAuth.REDIRECT), color = C.Sub, fontSize = 12.sp, lineHeight = 17.sp)
+            TextButton({ uri.openUri("https://developer.spotify.com/dashboard") }) { Text(S.openSpotifyDash.t, color = C.Cyan) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Field(clientId, { clientId = it.trim() }, "Client ID", Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                SmallBtn("COLLEGA", C.Green, filled = true) {
+                SmallBtn(S.connectShort.t.uppercase(), C.Green, filled = true) {
                     if (clientId.isBlank()) return@SmallBtn
-                    scope.launch {
-                        try {
-                            val rt = SpotifyAuth.login(ctx, clientId)
-                            vm.saveConfig(JSONObject().put("spClientId", clientId).put("spRefresh", rt).put("spotifyLinked", true), "Spotify collegato ✓")
-                            showSetup = false
-                        } catch (e: Exception) {
-                            vm.toast.value = "Spotify: ${e.message}"
-                        }
-                    }
+                    // il ritorno dal browser è gestito in MainActivity (OAuth PKCE, nessun server locale)
+                    SpotifyAuth.start(ctx, clientId)
+                    showSetup = false
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CountdownCard(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
@@ -211,11 +205,11 @@ private fun CountdownCard(vm: BoardVm) {
     val arr = cfg.optJSONArray("countdowns") ?: JSONArray()
     var name by remember { mutableStateOf("") }
     var icon by remember { mutableStateOf("plane") }
-    val fmt = SimpleDateFormat("EEE dd MMM yyyy · HH:mm", Locale.ITALY)
+    val fmt = SimpleDateFormat("EEE dd MMM yyyy · HH:mm", I18n.locale)
     val now = System.currentTimeMillis() / 1000
 
     FeatureCard(
-        "Event Countdowns", "Conto alla rovescia verso il prossimo volo o una data speciale",
+        "Countdown", S.countdownSub.t,
         onAir = st.shown == "countdown", onProject = { vm.cmd("view", "v" to "countdown") },
     ) {
         Spacer(Modifier.height(6.dp))
@@ -228,7 +222,7 @@ private fun CountdownCard(vm: BoardVm) {
                     MonoText(o.optString("n"), C.Text, 13, FontWeight.Bold)
                     MonoText(fmt.format(Date(t * 1000)), C.Sub, 10)
                 }
-                MonoText(if (t < now) "PASSATO" else "$days GG", if (t < now) C.Sub else C.Amber, 13, FontWeight.Bold)
+                MonoText(if (t < now) S.past.t.uppercase() else S.daysShort.t.format(days), if (t < now) C.Sub else C.Amber, 13, FontWeight.Bold)
                 IconButton({
                     val n = JSONArray()
                     for (k in 0 until arr.length()) if (k != i) n.put(arr.get(k))
@@ -236,21 +230,23 @@ private fun CountdownCard(vm: BoardVm) {
                 }) { Icon(Icons.Default.Close, null, tint = C.Sub) }
             }
         }
-        SectionLabel("Nuovo evento")
-        Field(name, { name = it.take(20) }, "Nome (es. LEFT SEAT)", Modifier.fillMaxWidth())
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Chip("✈ Volo", icon == "plane") { icon = "plane" }
-            Chip("♥ Cuore", icon == "heart") { icon = "heart" }
-            Chip("★ Evento", icon == "star") { icon = "star" }
-            Spacer(Modifier.weight(1f))
-            SmallBtn("DATA E ORA", filled = true) {
-                if (name.isBlank()) { vm.toast.value = "Scrivi prima il nome"; return@SmallBtn }
+        SectionLabel(S.newEvent.t)
+        Field(name, { name = it.take(20) }, S.eventName.t, Modifier.fillMaxWidth())
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip("✈ " + S.icFlight.t, icon == "plane") { icon = "plane" }
+            Chip("♥ " + S.icHeart.t, icon == "heart") { icon = "heart" }
+            Chip("★ " + S.icEvent.t, icon == "star") { icon = "star" }
+        }
+        Spacer(Modifier.height(8.dp))
+        run {
+            BigBtn(S.pickDateTime.t.uppercase()) {
+                if (name.isBlank()) { vm.toast.value = S.nameFirst.now(); return@BigBtn }
                 val c = Calendar.getInstance()
                 DatePickerDialog(ctx, { _, y, m, d ->
                     TimePickerDialog(ctx, { _, h, min ->
                         val t = Calendar.getInstance().apply { set(y, m, d, h, min, 0) }.timeInMillis / 1000
                         val n = JSONArray(arr.toString()).put(JSONObject().put("n", name.uppercase()).put("t", t).put("i", icon))
-                        vm.saveConfig(JSONObject().put("countdowns", n), "Countdown aggiunto")
+                        vm.saveConfig(JSONObject().put("countdowns", n), S.countdownAdded.now())
                         name = ""
                     }, 12, 0, true).show()
                 }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()

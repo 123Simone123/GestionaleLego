@@ -100,6 +100,10 @@ struct Config {
   bool alertEmergency = true, alertRare = true, alertFav = true;
   String fx = "fire";
   int lavaPal = 0;
+  // cloud MQTT (es. EMQX Cloud) per comandare il display fuori casa
+  bool mqttOn = false;
+  String mqttHost = "", mqttUser = "", mqttPass = "", mqttBase = "";
+  int mqttPort = 8883;
 };
 extern Config cfg;
 void cfgLoad();
@@ -219,6 +223,15 @@ extern uint16_t* pxCanvas;          // tela pixel art 64x32
 extern volatile bool pxUploadReady;
 extern uint16_t* pxUpload;
 
+String stateSnapshot();             // ultimo stato JSON (thread-safe)
+
+// mqtt.cpp
+void mqttBegin();
+extern volatile bool mqttCfgDirty;    // ricollega con i nuovi parametri
+extern volatile bool mqttCfgPublish;  // ripubblica la configurazione
+bool mqttConnected();
+void mqttAlert(const String& json);
+
 // fetch.cpp
 void fetchBegin();
 void fetchRequest(const char* what);  // "all", "flights", "spotify:play" ...
@@ -233,6 +246,8 @@ void showMessage(const String& text, uint32_t color, const String& anim, int dur
 // fx.cpp
 void fxRender(const String& name, uint32_t now);
 void fxTap(int x, int y);
+bool fx2Render(const String& name, uint32_t now);  // fx2.cpp: gatti, scala mobile, koi, meduse
+bool fx2Tap(const String& name, int x, int y);
 void gameStart(const String& name);
 void gameKey(const String& k);
 void gameRender(uint32_t now);

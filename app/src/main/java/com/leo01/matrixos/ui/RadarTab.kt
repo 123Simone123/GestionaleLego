@@ -30,6 +30,7 @@ import com.leo01.matrixos.data.Airlines
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.Flight
 import com.leo01.matrixos.data.PhoneLocation
+import com.leo01.matrixos.i18n.S
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import kotlin.math.cos
@@ -42,6 +43,7 @@ private fun altColor(f: Flight) = when {
     else -> C.Amber
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RadarTab(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
@@ -50,55 +52,55 @@ fun RadarTab(vm: BoardVm) {
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Panel(Modifier.weight(1f), color = C.Card2) {
-            MonoText("✈ SKY TODAY", C.Amber, 11, FontWeight.Bold)
-            MonoText("${st.statCount} voli", C.Text, 16, FontWeight.Bold)
-            MonoText(if (st.statTop.isNotBlank()) "top ${Airlines.name(st.statTop)} ×${st.statTopN}" else "in attesa…", C.Sub, 10)
+            MonoText("✈ " + S.skyToday.t.uppercase(), C.Amber, 11, FontWeight.Bold)
+            MonoText(S.nFlights.t.format(st.statCount), C.Text, 16, FontWeight.Bold)
+            MonoText(if (st.statTop.isNotBlank()) "top ${Airlines.name(st.statTop)} ×${st.statTopN}" else S.waiting.t, C.Sub, 10)
         }
         Panel(Modifier.weight(1f), color = C.Card2) {
-            MonoText("↓ PIÙ BASSO", C.Green, 11, FontWeight.Bold)
+            MonoText("↓ " + S.lowest.t.uppercase(), C.Green, 11, FontWeight.Bold)
             MonoText(st.statLow.ifBlank { "—" }, C.Text, 16, FontWeight.Bold)
             MonoText(if (st.statLowAlt > 0) "%,d ft".format(st.statLowAlt) else "", C.Sub, 10)
         }
     }
 
     FeatureCard(
-        "Live Overhead Radar",
-        "${st.place.ifBlank { cfg.optString("place") }} · ${st.radius} KM RADIUS",
+        S.radarTitle.t,
+        "${st.place.ifBlank { cfg.optString("place") }} · " + S.kmRadius.t.format(st.radius),
         onAir = shown == "radar" && st.focus.isBlank(), live = true,
         onProject = { vm.cmd("restore"); vm.cmd("view", "v" to "radar") },
     ) {
         Row(Modifier.padding(top = 6.dp)) {
-            Badge("${st.flights.size} ACTIVE", C.Green)
+            Badge(S.nActive.t.format(st.flights.size).uppercase(), C.Green)
             Spacer(Modifier.width(6.dp))
             if (!st.net && st.err.isNotBlank()) Badge(st.err, C.Red)
         }
         Spacer(Modifier.height(8.dp))
-        if (st.flights.isEmpty()) MonoText("Nessun aereo nel raggio in questo momento.", C.Sub, 12)
+        if (st.flights.isEmpty()) Text(S.noPlanes.t, color = C.Sub, fontSize = 12.sp)
         st.flights.take(15).forEach { f ->
             FlightRow(f, onAir = shown == "radar" && st.focus == f.hex) { vm.cmd("focus", "hex" to f.hex) }
         }
     }
 
     FeatureCard(
-        "Mini-Radar Tattico", "Vista dall'alto con cerchi distanza, Nord e colori per quota",
+        S.mapTitle.t, S.mapSub.t,
         onAir = shown == "map", onProject = { vm.cmd("view", "v" to "map") },
     ) {
         RadarScope(st.flights, st.radius, Modifier.padding(top = 10.dp).fillMaxWidth().height(170.dp))
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MonoText("● <5.000 ft", C.Green, 10); MonoText("● 5–15.000", C.Cyan, 10); MonoText("● >15.000", C.Amber, 10)
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoText("● <5,000 ft", C.Green, 10); MonoText("● 5–15,000", C.Cyan, 10); MonoText("● >15,000", C.Amber, 10)
         }
     }
 
     WatchCard(vm)
 
     FeatureCard(
-        "Airport FIDS (${st.fidsAirport})", "Partenze in stile tabellone split-flap",
+        S.fidsTitle.t.format(st.fidsAirport), S.fidsSub.t,
         onAir = shown == "fids", onProject = { vm.cmd("view", "v" to "fids") },
     ) {
         Spacer(Modifier.height(8.dp))
-        if (st.fids.isEmpty()) MonoText(
-            if (!cfg.optBoolean("hasSwedaviaKey")) "Serve la chiave gratuita Swedavia (Impostazioni → Aeroporti)." else st.fidsErr.ifBlank { "Nessun dato" },
-            C.Sub, 12, maxLines = 3,
+        if (st.fids.isEmpty()) Text(
+            if (!cfg.optBoolean("hasSwedaviaKey")) S.fidsNeedKey.t else st.fidsErr.ifBlank { S.noData.t },
+            color = C.Sub, fontSize = 12.sp,
         )
         st.fids.take(6).forEach { r ->
             val sc = when {
@@ -117,7 +119,7 @@ fun RadarTab(vm: BoardVm) {
 
     val m = st.metar.firstOrNull()
     FeatureCard(
-        "Aviation Weather // METAR", st.metar.joinToString(" · ") { it.id }.ifBlank { "ESSA · ESSB" },
+        S.metarTitle.t, st.metar.joinToString(" · ") { it.id }.ifBlank { "ESSA · ESSB" },
         onAir = shown == "metar", onProject = { vm.cmd("view", "v" to "metar") },
     ) {
         st.metar.forEach { x ->
@@ -132,18 +134,18 @@ fun RadarTab(vm: BoardVm) {
             }
             MonoText(x.raw, C.Sub.copy(alpha = 0.7f), 10, maxLines = 3, modifier = Modifier.padding(top = 2.dp))
         }
-        if (m == null) MonoText("In attesa del bollettino…", C.Sub, 12, modifier = Modifier.padding(top = 6.dp))
+        if (m == null) MonoText(S.metarWaiting.t, C.Sub, 12, modifier = Modifier.padding(top = 6.dp))
     }
 
     FeatureCard(
-        "Cielo sopra casa", "Statistiche del giorno: passaggi, compagnia più frequente, record",
+        S.statsTitle.t, S.statsSub.t,
         onAir = shown == "stats", onProject = { vm.cmd("view", "v" to "stats") },
     ) {
         Spacer(Modifier.height(6.dp))
-        StatLine("Passaggi oggi", "${st.statCount}")
-        StatLine("Compagnia top", if (st.statTop.isBlank()) "—" else "${Airlines.name(st.statTop)} (${st.statTopN})")
-        StatLine("Volo più basso", if (st.statLow.isBlank()) "—" else "${st.statLow} · %,d ft".format(st.statLowAlt))
-        StatLine("Più vicino", if (st.statClose.isBlank()) "—" else "${st.statClose} · %.1f km".format(st.statCloseKm))
+        StatLine(S.statPasses.t, "${st.statCount}")
+        StatLine(S.statTopAirline.t, if (st.statTop.isBlank()) "—" else "${Airlines.name(st.statTop)} (${st.statTopN})")
+        StatLine(S.statLowest.t, if (st.statLow.isBlank()) "—" else "${st.statLow} · %,d ft".format(st.statLowAlt))
+        StatLine(S.statClosest.t, if (st.statClose.isBlank()) "—" else "${st.statClose} · %.1f km".format(st.statCloseKm))
     }
 
     RadarSettings(vm)
@@ -167,7 +169,7 @@ private fun FlightRow(f: Flight, onAir: Boolean, onProject: () -> Unit) {
         Box(
             Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(Color(f.color)),
             contentAlignment = Alignment.Center,
-        ) { MonoText(Airlines.name(f.op).take(1), if (f.color == 0xFFFFFFFF.toInt()) Color(0xFF0B1560) else Color.White, 15, FontWeight.Bold) }
+        ) { MonoText(Airlines.name(f.op, "·").take(1), if (f.color == 0xFFFFFFFF.toInt()) Color(0xFF0B1560) else Color.White, 15, FontWeight.Bold) }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -177,7 +179,7 @@ private fun FlightRow(f: Flight, onAir: Boolean, onProject: () -> Unit) {
                 if (f.sq == "7700" || f.sq == "7600" || f.sq == "7500") { Spacer(Modifier.width(6.dp)); Badge("SQ ${f.sq}", C.Red) }
             }
             val route = if (f.from.isNotBlank()) "${f.from} → ${f.to}" else f.reg
-            MonoText("${Airlines.name(f.op)} · $route", C.Sub, 11)
+            MonoText("${Airlines.name(f.op, S.privateFlight.t)} · $route", C.Sub, 11)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MonoText(if (f.ground) "GND" else "%,d ft".format(f.alt), altColor(f), 11)
                 if (f.vr > 300) Icon(Icons.Default.ArrowUpward, null, tint = C.Green, modifier = Modifier.size(12.dp))
@@ -219,6 +221,7 @@ private fun RadarScope(flights: List<Flight>, radius: Int, modifier: Modifier) {
 // la mappa usa la direzione cardinale (precisione 45°) restituita dal display
 private fun brgDeg(c: String) = when (c) { "N" -> 0; "NE" -> 45; "E" -> 90; "SE" -> 135; "S" -> 180; "SW" -> 225; "W" -> 270; "NW" -> 315; else -> 0 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WatchCard(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
@@ -226,19 +229,19 @@ private fun WatchCard(vm: BoardVm) {
     var cs by remember { mutableStateOf("") }
     val w = st.watch
     FeatureCard(
-        "Flight Watch (Pin Flight)", "Segue un solo volo dal decollo all'atterraggio: rotta, avanzamento, quota ed ETA",
+        S.watchTitle.t, S.watchSub.t,
         onAir = st.shown == "watch", onProject = if (w?.on == true) ({ vm.cmd("view", "v" to "watch") }) else null,
     ) {
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Field(cs, { cs = it.uppercase().take(9) }, "Callsign es. SAS1420", Modifier.weight(1f))
+            Field(cs, { cs = it.uppercase().take(9) }, S.callsignHint.t, Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             SmallBtn("PIN", C.Amber, filled = true) { if (cs.isNotBlank()) { vm.cmd("watch", "cs" to cs.trim()); cs = "" } }
         }
         val favs = cfg.optString("favFlights").split(",").map { it.trim() }.filter { it.isNotBlank() }
-        if (favs.isNotEmpty()) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (favs.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             favs.take(4).forEach { f -> Chip(f, w?.cs == f, C.Amber) { vm.cmd("watch", "cs" to f) } }
         }
-        MonoText("Usa il callsign ICAO (SAS1420, NOZ123…), non il numero commerciale.", C.Sub, 10, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+        Text(S.callsignNote.t, color = C.Sub, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         if (w?.on == true) {
             Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Card2).padding(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -267,6 +270,7 @@ private fun WatchCard(vm: BoardVm) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RadarSettings(vm: BoardVm) {
     val cfg by vm.config.collectAsStateWithLifecycle()
@@ -279,39 +283,34 @@ private fun RadarSettings(vm: BoardVm) {
 
     suspend fun useLocation() {
         val l = PhoneLocation.get(ctx)
-        if (l == null) { vm.toast.value = "Posizione non disponibile: attiva il GPS"; return }
+        if (l == null) { vm.toast.value = S.noLocation.now(); return }
         vm.cmd("loc", "lat" to l.latitude, "lon" to l.longitude)
-        vm.saveConfig(JSONObject().put("lat", l.latitude).put("lon", l.longitude), "Posizione inviata al display")
+        vm.saveConfig(JSONObject().put("lat", l.latitude).put("lon", l.longitude), S.locationSent.now())
     }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.any { it }) scope.launch { useLocation() }
     }
 
     Panel {
-        Text("Geofence & priorità", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        SectionLabel("Raggio: ${radius.toInt()} km")
-        Slider(
-            radius, { radius = it }, valueRange = 1f..50f,
-            onValueChangeFinished = { vm.saveConfig(JSONObject().put("radiusKm", radius.toInt())) },
-            colors = SliderDefaults.colors(thumbColor = C.Cyan, activeTrackColor = C.Cyan, inactiveTrackColor = C.Card2),
+        Text(S.geofenceTitle.t, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        SectionLabel(S.radiusKm.t.format(radius.toInt()))
+        NeonSlider(radius, 1f..50f, onChange = { radius = it }, onDone = { vm.saveConfig(JSONObject().put("radiusKm", radius.toInt())) })
+        SectionLabel(S.altitudeRange.t.format(alt.start.toInt(), alt.endInclusive.toInt()))
+        NeonRangeSlider(
+            alt, 0f..45000f, 500f, onChange = { alt = it },
+            onDone = { vm.saveConfig(JSONObject().put("altMin", alt.start.toInt()).put("altMax", alt.endInclusive.toInt())) },
         )
-        SectionLabel("Quota: %,d – %,d ft".format(alt.start.toInt(), alt.endInclusive.toInt()))
-        RangeSlider(
-            alt, { alt = it }, valueRange = 0f..45000f, steps = 89,
-            onValueChangeFinished = { vm.saveConfig(JSONObject().put("altMin", alt.start.toInt()).put("altMax", alt.endInclusive.toInt())) },
-            colors = SliderDefaults.colors(thumbColor = C.Cyan, activeTrackColor = C.Cyan, inactiveTrackColor = C.Card2),
-        )
-        SectionLabel("Quale aereo mostrare")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("nearest" to "Più vicino", "lowest" to "Più basso", "cycle" to "Cicla", "favorites" to "Preferiti").forEach { (k, l) ->
-                Chip(l, prio == k) { vm.saveConfig(JSONObject().put("priority", k)) }
+        SectionLabel(S.whichPlane.t)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("nearest" to S.prioNearest, "lowest" to S.prioLowest, "cycle" to S.prioCycle, "favorites" to S.prioFavorites).forEach { (k, l) ->
+                Chip(l.t, prio == k) { vm.saveConfig(JSONObject().put("priority", k)) }
             }
         }
-        SectionLabel("Posizione di casa")
+        SectionLabel(S.homePosition.t)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Field(place, { place = it.uppercase().take(16) }, "Nome luogo", Modifier.weight(1f))
+            Field(place, { place = it.uppercase().take(16) }, S.placeName.t, Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            SmallBtn("SALVA") { vm.saveConfig(JSONObject().put("place", place), "Salvato") }
+            SmallBtn(S.save.t.uppercase()) { vm.saveConfig(JSONObject().put("place", place), S.saved.now()) }
         }
         MonoText("%.4f, %.4f".format(cfg.optDouble("lat", 0.0), cfg.optDouble("lon", 0.0)), C.Sub, 11, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
@@ -326,7 +325,7 @@ private fun RadarSettings(vm: BoardVm) {
         ) {
             Icon(Icons.Default.MyLocation, null, tint = C.Cyan, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Usa la mia posizione", color = C.Cyan)
+            Text(S.useMyLocation.t, color = C.Cyan)
         }
     }
 }

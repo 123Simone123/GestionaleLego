@@ -7,6 +7,7 @@ data class Flight(
     val cs: String, val fl: String, val hex: String, val type: String, val reg: String, val op: String,
     val alt: Int, val vr: Int, val gs: Int, val dist: Double, val brg: String, val trk: Int,
     val from: String, val to: String, val sq: String, val ground: Boolean, val color: Int,
+    val brgDeg: Int = -1,
 )
 
 data class Watch(
@@ -89,6 +90,7 @@ data class BoardState(
     val msgOn: Boolean = false,
     val msgLeft: Int = -1,
     val msgsPending: Boolean = false,
+    val cloud: Boolean = false,
 ) {
     companion object {
         fun color(s: String?, def: Int = 0xFF5AC8FA.toInt()): Int = try {
@@ -161,6 +163,7 @@ data class BoardState(
                 game = g?.optString("name") ?: "", score = g?.optInt("score") ?: 0, over = g?.optBoolean("over") ?: false,
                 msgOn = ms?.optBoolean("on") ?: false, msgLeft = ms?.optInt("left", -1) ?: -1,
                 msgsPending = o.optBoolean("msgsPending"),
+                cloud = o.optBoolean("cloud"),
             )
         }
     }
@@ -181,5 +184,12 @@ object Airlines {
         "FDX" to "FedEx", "UPS" to "UPS", "CCA" to "Air China", "KAL" to "Korean Air", "JAL" to "Japan Airlines",
         "ANA" to "ANA", "ACA" to "Air Canada", "WIF" to "Widerøe", "FPO" to "ASL Airlines", "SVA" to "Saudia",
     )
-    fun name(op: String) = names[op] ?: op.ifBlank { "Privato" }
+    fun name(op: String, privateLabel: String = "—") = names[op] ?: op.ifBlank { privateLabel }
+
+    /** Stesso colore "stabile" del firmware per le compagnie non in tabella. */
+    fun color(op: String): Int {
+        var h = 2166136261L
+        for (c in op) h = ((h xor (c.code.toLong() and 0xFF)) * 16777619L) and 0xFFFFFFFFL
+        return (0xFF000000L or 0x404040L or (h and 0xBFBFBFL)).toInt()
+    }
 }
