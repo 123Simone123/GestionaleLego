@@ -77,13 +77,6 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
 
     private val cloud = Cloud(onMessage = ::onCloudMessage, onLink = { cloudLink.value = it; if (!it) boardOnlineCloud = false })
 
-    init {
-        createChannel()
-        syncSimFromConfig()
-        start()
-        startSim()
-        if (host.value.isBlank()) discover()
-    }
 
     fun setHeaderOpen(v: Boolean) { headerOpen.value = v; prefs.edit().putBoolean("headerOpen", v).apply() }
 
@@ -510,6 +503,16 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
         gen++
         ws?.cancel()
         cloud.close()
+    }
+
+    // in fondo alla classe: quando partono i coroutine (che girano subito sul main thread)
+    // tutte le proprietà sopra sono già inizializzate
+    init {
+        createChannel()
+        syncSimFromConfig()
+        start()
+        startSim()
+        if (host.value.isBlank()) discover()
     }
 
     companion object {
