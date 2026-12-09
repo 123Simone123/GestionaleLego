@@ -78,7 +78,7 @@ bool cfgFromJson(JsonObjectConst o) {
   mq |= setIf(o, "mqttUser", cfg.mqttUser); mq |= setIf(o, "mqttPass", cfg.mqttPass); mq |= setIf(o, "mqttBase", cfg.mqttBase);
   if (mq) mqttCfgDirty = true;
   setArr(o, "schedule", cfg.schedule); setArr(o, "countdowns", cfg.countdowns); setArr(o, "msgs", cfg.msgs);
-  cfg.bri = constrain(cfg.bri, 5, 100);
+  cfg.bri = constrain(cfg.bri, 1, 100);
   cfg.dwell = constrain(cfg.dwell, 4, 600);
   cfg.radiusKm = constrain(cfg.radiusKm, 1, 50);
   return data;

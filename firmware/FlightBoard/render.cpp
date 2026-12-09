@@ -33,20 +33,20 @@ static void txtSR(int xr, int y, const String& s, uint16_t c) { txtS(xr - wS(s) 
 static void txtSC(int y, const String& s, uint16_t c) { txtS((MW - wS(s)) / 2 + 1, y, s, c); }
 static void txtBC(int y, const String& s, uint16_t c, int size = 1) { txtB((MW - wB(s, size)) / 2 + 1, y, s, c, size); }
 
-// scorrimento orizzontale nella zona x0..x1
-static void marquee(int x0, int x1, int y, const String& s, uint16_t c, bool big, uint32_t now, int speed = 22, int size = 1) {
+// scorrimento orizzontale nella zona x0..x1: il testo entra dal bordo destro ed esce a sinistra.
+// `now` può essere il tempo dall'inizio del messaggio, così la prima passata parte sempre da destra.
+static void marquee(int x0, int x1, int y, const String& s, uint16_t c, bool big, uint32_t now, int speed = 22, int size = 1, bool always = false) {
   int w = big ? wB(s, size) : wS(s);
   int span = x1 - x0 + 1;
+  cv.setTextWrap(false);
   cv.clip(x0, 0, x1, MH - 1);
-  if (w <= span) {
+  if (w <= span && !always) {
     big ? txtB(x0, y, s, c, size) : txtS(x0, y, s, c);
   } else {
-    int period = w + 14;
+    int period = span + w;
     int off = (int)((uint64_t)now * speed / 1000 % period);
-    for (int k = 0; k < 2; k++) {
-      int x = x0 - off + k * period;
-      big ? txtB(x, y, s, c, size) : txtS(x, y, s, c);
-    }
+    int x = x1 + 1 - off;
+    big ? txtB(x, y, s, c, size) : txtS(x, y, s, c);
   }
   cv.noClip();
 }
@@ -528,24 +528,24 @@ static void vMessage(uint32_t now) {
   uint32_t t = now - ui.msgStart;
   int n = s.length();
   if (ui.msgAnim == "plane") {
-    int period = 64 + 20 + wB(s) + 10;
-    int x = 64 - (int)((t * 24 / 1000) % period);
-    drawLogo(x, 12, "SAS");
-    cv.drawLine(x + 13, 15, x + 18, 15, C_GREY);
-    cv.fillRect(x + 18, 11, wB(s) + 4, 10, dim565(c, 40));
-    txtB(x + 20, 12, s, c);
+    // aereo fermo a sinistra, cavo, e striscione che scorre da destra nella zona x 23..63
+    drawLogo(2, 12, "SAS");
+    cv.drawLine(15, 15, 22, 15, C_GREY);
+    int w = wB(s), span = 41;
+    int x = 64 - (int)((uint64_t)t * 24 / 1000 % (span + w + 4));
+    cv.clip(23, 0, 63, MH - 1);
+    cv.fillRect(x - 2, 11, w + 4, 10, dim565(c, 40));
+    cv.setTextWrap(false);
+    txtB(x, 12, s, c);
+    cv.noClip();
   } else if (ui.msgAnim == "heart") {
     float beat = fabsf(sinf(t / 260.0f));
     drawHeart(2, beat > 0.6f ? 11 : 12, dim565(C_RED, 120 + (int)(135 * beat)), 1);
-    if (n <= 4) txtB(13 + (51 - wB(s, 2)) / 2, 9, s, c, 2);
-    else if (n <= 8) txtB(13 + (51 - wB(s)) / 2, 12, s, c);
-    else marquee(13, 63, 9, s, c, true, now, 26, 2);
+    marquee(13, 63, 9, s, c, true, t, 26, 2, true);
   } else if (ui.msgAnim == "ticker") {
     txtSC(0, "ATC DISPATCH", C_GREEN);
     for (int x = 0; x < MW; x += 2) cv.drawPixel(x, 7, ((x / 2 + t / 120) % 4) ? dim565(C_AMBER, 90) : C_AMBER);
-    if (n <= 5) txtBC(13, s, c, 2);
-    else if (n <= 10) txtBC(17, s, c);
-    else marquee(0, 63, 13, s, c, true, now, 26, 2);
+    marquee(0, 63, 13, s, c, true, t, 26, 2, true);
   } else if (ui.msgAnim == "static") {
     if (n <= 5) txtBC(9, s, c, 2);
     else if (n <= 10) txtBC(12, s, c);
@@ -554,7 +554,7 @@ static void vMessage(uint32_t now) {
     }
   } else {  // scroll
     if (n <= 5) txtBC(9, s, c, 2);
-    else marquee(0, 63, 9, s, c, true, now, 30, 2);
+    else marquee(0, 63, 9, s, c, true, t, 30, 2, true);
   }
 }
 

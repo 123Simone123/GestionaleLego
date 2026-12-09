@@ -13,6 +13,7 @@ private fun rnd(a: Int, b: Int) = Random.nextInt(a, b)
 private fun sinf(v: Float) = sin(v)
 private fun cosf(v: Float) = cos(v)
 private fun rgb24(c: Long) = (c and 0xFFFFFF).toInt()
+private fun rgb24(c: Int) = c and 0xFFFFFF
 
 /** Porting in Kotlin degli screensaver del firmware (fx.cpp + fx2.cpp) per l'anteprima senza display. */
 class Effects(private val cv: Canvas64) {
@@ -41,15 +42,30 @@ class Effects(private val cv: Canvas64) {
         }
     }
 
+    /** Tocchi e trascinamenti (ogni ~60 ms mentre il dito si muove), come fx2Tap nel firmware. */
     fun tap(name: String, xi: Int, yi: Int, now: Long) {
-        val x = xi.coerceIn(1, MW - 2)
-        val y = yi.coerceIn(1, MH - 2)
+        val x = xi.coerceIn(0, MW - 1)
+        val y = yi.coerceIn(0, MH - 1)
         when (name) {
-            "cats" -> { laserX = x; laserY = y; laserUntil = now + 4500 }
-            "koi" -> { foodX = x; foodY = y; koiTx = x.toFloat(); koiTy = y.toFloat(); koiFoodUntil = now + 4000 }
+            "cats" -> {
+                if (laserUntil <= now) trailN = 0
+                for (k in 3 downTo 1) { trailX[k] = trailX[k - 1]; trailY[k] = trailY[k - 1] }
+                trailX[0] = x; trailY[0] = y
+                if (trailN < 4) trailN++
+                laserX = x; laserY = y; laserUntil = now + 2500
+            }
+            "koi" -> {
+                val slot = rings.minByOrNull { it.t }!!
+                if (slot.t == 0L || now - slot.t > 150) { slot.x = x; slot.y = y; slot.t = now }
+                if (now - lastFood > 350) {
+                    lastFood = now
+                    val f = food.firstOrNull { !it.on } ?: food[0]
+                    f.x = x.toFloat(); f.y = y.toFloat(); f.t = now; f.on = true
+                }
+            }
+            "nebula" -> if (now - novaT > 500) { novaX = x; novaY = y; novaT = now }
             "jelly" -> jel.minByOrNull { abs(it.x - x) + abs(it.y - y) }?.ph = 0f
-            "ripples" -> dropAt(x, y, 1200)
-            "nebula" -> { novaX = x; novaY = y; novaT = now }
+            "ripples" -> dropAt(x.coerceIn(1, MW - 2), y.coerceIn(1, MH - 2), 1200)
             "lava" -> if (balls.isNotEmpty()) balls[rnd(balls.size)].x = x.toFloat()
         }
     }
@@ -92,31 +108,32 @@ class Effects(private val cv: Canvas64) {
     }
 
     // ----------------------------------------------------------- aurora
+    // tende verticali ondeggianti: smeraldo in basso, ciano e viola in alto, pini nordici davanti
+    private val pineX = intArrayOf(2, 9, 15, 22, 30, 37, 44, 51, 58, 63)
+    private val pineH = intArrayOf(6, 4, 6, 5, 4, 6, 5, 6, 4, 5)
     private fun aurora(now: Long) {
         val t = now / 1000f
-        for (i in 0 until 18) {
-            val x = (i * 37 + 11) % MW
-            val y = (i * 13 + 3) % 12
-            if (sinf(t * 2 + i) > 0.2f) cv.px(x, y, dim(Col.WHITE, 120))
+        cv.fill(rgb(2, 4, 14))
+        for (i in 0 until 16) {
+            val x = (i * 37 + 11) % MW; val y = (i * 13 + 3) % 14
+            if (sinf(t * 2 + i) > 0.1f) cv.px(x, y, dim(Col.WHITE, 110))
         }
+        val em = rgb24(0x10B981); val cy = rgb24(0x06B6D4); val vi = rgb24(0xA855F7)
         for (x in 0 until MW) {
-            val c1 = 11 + 4 * sinf(x * 0.11f + t * 0.6f) + 2 * sinf(x * 0.29f - t * 1.1f)
-            val c2 = c1 + 6 + 2 * sinf(x * 0.17f + t * 0.9f)
+            val yBase = 17 + sinf(x * 0.14f + t * 1.3f) * 3.5f + cosf(x * 0.07f - t * 0.8f) * 2.5f
+            val h = 9 + 4 * sinf(x * 0.23f + t * 0.9f) + 2 * sinf(x * 0.51f - t * 1.7f)
+            val shimmer = 0.7f + 0.3f * sinf(x * 0.6f + t * 4.0f)
             for (y in 0 until MH) {
-                val d1 = abs(y - c1)
-                val d2 = abs(y - c2)
-                val g = if (d1 < 4) 1 - d1 / 4 else 0f
-                val v = if (d2 < 3) 1 - d2 / 3 else 0f
-                val sh = 0.75f + 0.25f * sinf(x * 0.5f + t * 3)
-                if (g > 0 || v > 0) cv.px(x, y, rgb((v * 150 * sh).toInt(), (g * 230 * sh).toInt(), ((v * 220 + g * 90) * sh).toInt()))
+                val d = yBase - y
+                if (d < -1 || d > h) continue
+                val k = (d / h).coerceIn(0f, 1f)
+                val c = if (k < 0.5f) mix(em, cy, k * 2) else mix(cy, vi, (k - 0.5f) * 2)
+                val inten = (if (d < 0) 0.5f else 1.0f - k * 0.75f) * shimmer
+                cv.px(x, y, dim(c, (inten * 255).toInt()))
             }
         }
-        for (i in 0 until 9) {
-            val cx = (i * 7 + 3) % MW
-            val h = 4 + (i * 5) % 5
-            for (k in 0 until h) cv.hline(cx - k / 2, MH - h + k, k / 2 * 2 + 1, rgb(4, 20, 10))
-        }
-        cv.hline(0, MH - 1, MW, rgb(4, 20, 10))
+        for (i in 0 until 10) for (k in 0 until pineH[i]) cv.hline(pineX[i] - k / 2, 32 - pineH[i] + k, k / 2 * 2 + 1, rgb(8, 34, 24))
+        cv.hline(0, 31, MW, rgb(30, 40, 50))
     }
 
     // ------------------------------------------------------------- lava
@@ -178,18 +195,24 @@ class Effects(private val cv: Canvas64) {
     private var novaT = 0L
     private fun nebula(now: Long) {
         val t = now / 1000f
+        val vi = rgb24(0x6D28D9); val ma = rgb24(0xEC4899); val cy = rgb24(0x06B6D4)
         for (y in 0 until MH) for (x in 0 until MW) {
-            var v = sinf(x * 0.13f + t * 0.4f) + sinf((x + y) * 0.09f - t * 0.3f) +
-                sinf(sqrt(((x - 32) * (x - 32) + (y - 16) * (y - 16) * 4).toFloat()) * 0.18f - t * 0.5f)
-            v = (v + 3) / 6
-            val m = ((v - 0.45f) * 2.2f).coerceIn(0f, 1f)
-            val c = ((0.55f - v) * 2.0f).coerceIn(0f, 1f)
-            cv.px(x, y, rgb((m * 150).toInt(), (c * 60).toInt(), (m * 120 + c * 140).toInt()))
+            val d = sqrt(((x - 32) * (x - 32) + (y - 16) * (y - 16) * 4).toFloat())
+            val v1 = (sinf(x * 0.13f + t * 0.4f) + sinf((x + y) * 0.09f - t * 0.3f) + sinf(d * 0.18f - t * 0.5f) + 3) / 6
+            val v2 = (sinf(y * 0.21f - t * 0.35f) + sinf((x - y) * 0.07f + t * 0.25f) + 2) / 4
+            val cloud = ((v1 - 0.32f) * 2.4f).coerceIn(0f, 1f)
+            val cyA = ((0.4f - v1) * 2.6f).coerceIn(0f, 1f)
+            val c = mix(vi, ma, v2)
+            cv.px(x, y, rgb(
+                (rr(c) * cloud * 0.9f + rr(cy) * cyA * 0.6f + 4).toInt(),
+                (gg(c) * cloud * 0.9f + gg(cy) * cyA * 0.6f + 2).toInt(),
+                (bb(c) * cloud * 0.9f + bb(cy) * cyA * 0.6f + 14).toInt(),
+            ))
         }
-        for (i in 0 until 22) {
-            val x = (i * 41 + 7) % MW
-            val y = (i * 23 + 5) % MH
-            if (sinf(t * 3 + i * 1.3f) > -0.3f) cv.px(x, y, Col.WHITE)
+        for (i in 0 until 18) {
+            val x = (i * 41 + 7) % MW; val y = (i * 23 + 5) % MH
+            val v = 0.5f + 0.5f * sinf(t * 3 + i * 1.3f)
+            if (v > 0.3f) cv.px(x, y, dim(Col.WHITE, (120 + v * 135).toInt()))
         }
         val ph = now % 7000
         if (ph < 700) {
@@ -199,7 +222,7 @@ class Effects(private val cv: Canvas64) {
         if (novaT != 0L && now - novaT < 1500) {
             val r = ((now - novaT) / 60).toInt()
             val v = (255 - (now - novaT) * 255 / 1500).toInt()
-            cv.circle(novaX, novaY, r, dim(Col.CYAN, v))
+            cv.circle(novaX, novaY, r, dim(cy, v))
             cv.circle(novaX, novaY, r / 2, dim(Col.WHITE, v))
             cv.fillCircle(novaX, novaY, 1, Col.WHITE)
         }
@@ -209,8 +232,9 @@ class Effects(private val cv: Canvas64) {
     private fun plasma(now: Long) {
         val t = now / 1000f
         for (y in 0 until MH) for (x in 0 until MW) {
-            val v = sinf(x * 0.12f + t) + sinf(y * 0.2f + t * 1.3f) + sinf((x + y) * 0.08f + t * 0.7f)
-            cv.px(x, y, hsv((((v + 3) * 42 + t * 20).toInt()) and 255, 255, 170))
+            val v = sinf(x * 0.14f + t * 1.1f) + sinf(y * 0.18f - t * 0.9f) + sinf((x + y) * 0.11f + t * 0.7f) +
+                sinf(sqrt(((x - 32) * (x - 32) + (y - 16) * (y - 16)).toFloat()) * 0.22f - t * 1.3f)
+            cv.px(x, y, rgb((128 + 127 * sinf(v)).toInt(), (128 + 127 * sinf(v + 2.094f)).toInt(), (128 + 127 * sinf(v + 4.188f)).toInt()))
         }
     }
 
@@ -231,194 +255,208 @@ class Effects(private val cv: Canvas64) {
     }
 
     // ============================================================ GATTI
-    private val catTabby = arrayOf(
-        ".O.......O.", ".OP.....PO.", ".OOOOOOOOO.", "OOODOOODOOO", "OOOODDDOOOO", ".OOOOOOOOO.", "..WWOOOWW..",
-        ".WWWODOWWW.", "WWWOOOOOWWW", "WWWWODOWWWW", "WWWWOOOWWWW", "WWWWWDWWWWW", "WWWWWWWWWWW", "WWWWWWWWWWW",
-    )
-    private val catTux = arrayOf(
-        ".K.......K.", ".KP.....PK.", ".KKKKKKKKK.", "KKKKKKKKKKK", "KKKKKKKKKKK", ".KKKKKKKKK.", "..KKKKKKK..",
-        ".WKKKKKKKW.", "WWKKKKKKKWW", "WWKKKKKKKWW", "WWWKKKKKWWW", "WWWKKKKKWWW", "WWWWKKKWWWW", "WWWWWWWWWWW",
-    )
-    private fun catCol(c: Char) = when (c) {
-        'O' -> rgb(200, 110, 45); 'D' -> rgb(110, 55, 20); 'W' -> rgb(235, 232, 220)
-        'K' -> rgb(62, 62, 78); 'P' -> rgb(255, 120, 150); else -> 0
-    }
-    private fun drawCat(spr: Array<String>, x: Int, y: Int, headDx: Int) {
-        for (r in 0 until 14) for (k in 0 until 11) {
-            val c = spr[r][k]
-            if (c == '.') continue
-            cv.px(x + k + (if (r < 6) headDx else 0), y + r, catCol(c))
-        }
-    }
+    // vista frontale: tigrato e tuxedo sul trespolo; il laser segue il dito e sfuma in 2,5 s
     private fun heart3(x: Int, y: Int, c: Int) {
         cv.px(x, y, c); cv.px(x + 2, y, c); cv.hline(x, y + 1, 3, c); cv.px(x + 1, y + 2, c)
     }
     private var laserX = 32
-    private var laserY = 10
+    private var laserY = 6
     private var laserUntil = 0L
-    private class FloatHeart(var x: Float = 0f, var y: Float = 0f, var born: Long = 0, var on: Boolean = false)
-    private val fhearts = Array(4) { FloatHeart() }
-    private var nextHeart = 0L
+    private val trailX = IntArray(4)
+    private val trailY = IntArray(4)
+    private var trailN = 0
+    private val catStars = arrayOf(intArrayOf(4, 3), intArrayOf(11, 6), intArrayOf(7, 14), intArrayOf(16, 2), intArrayOf(27, 4), intArrayOf(45, 12),
+        intArrayOf(58, 9), intArrayOf(61, 3), intArrayOf(53, 15), intArrayOf(2, 9), intArrayOf(14, 11), intArrayOf(38, 2))
+    private fun sgn(v: Int) = if (v > 0) 1 else if (v < 0) -1 else 0
+
+    private fun catTabby(ex: Int, ey: Int, blink: Boolean) {
+        val b = rgb24(0x8C5832); val s = rgb24(0x6B4024); val w = rgb24(0xF5F2EE)
+        cv.px(20, 8, b); cv.px(20, 9, b); cv.px(21, 9, b)
+        cv.px(26, 8, b); cv.px(26, 9, b); cv.px(25, 9, b)
+        cv.fillRect(20, 10, 7, 5, b)
+        cv.px(22, 10, s); cv.px(24, 10, s); cv.px(23, 11, s)
+        cv.fillRect(22, 13, 3, 2, w)
+        cv.fillRect(20, 15, 7, 9, w)
+        cv.vline(20, 15, 9, b); cv.vline(26, 15, 9, b)
+        cv.px(20, 18, s); cv.px(26, 19, s)
+        cv.hline(21, 24, 2, w); cv.hline(24, 24, 2, w)
+        cv.px(19, 22, b); cv.px(18, 23, b); cv.px(18, 24, b); cv.px(19, 24, b)
+        if (!blink) { cv.px(21 + ex, 12 + ey, rgb24(0xBEFF46)); cv.px(25 + ex, 12 + ey, rgb24(0xBEFF46)) }
+    }
+    private fun catTux(ex: Int, ey: Int, blink: Boolean) {
+        val k = rgb24(0x181B24); val w = rgb24(0xF5F2EE)
+        cv.px(35, 8, k); cv.px(35, 9, k); cv.px(36, 9, k)
+        cv.px(41, 8, k); cv.px(41, 9, k); cv.px(40, 9, k)
+        cv.fillRect(35, 10, 7, 5, k)
+        cv.vline(38, 13, 2, w)
+        cv.fillRect(35, 15, 7, 9, k)
+        cv.fillRect(37, 15, 3, 8, w)
+        cv.hline(36, 24, 2, w); cv.hline(39, 24, 2, w)
+        cv.px(42, 24, k); cv.px(43, 23, k); cv.px(44, 22, k); cv.px(44, 21, k)
+        if (!blink) { cv.px(36 + ex, 11 + ey, rgb24(0xBEFF46)); cv.px(40 + ex, 11 + ey, rgb24(0xBEFF46)) }
+    }
     private fun cats(now: Long) {
         val t = now / 1000f
-        for (y in 0 until MH) cv.hline(0, y, MW, rgb(3, 5 + y / 5, 16 + y / 2))
-        for (i in 0 until 26) {
-            val x = (i * 29 + 5) % MW
-            val y = (i * 17 + 2) % 21
-            val v = 0.5f + 0.5f * sinf(t * 1.7f + i * 2.1f)
-            if (v < 0.25f) continue
-            val base = if (i % 7 == 0) rgb(255, 150, 200) else if (i % 5 == 0) rgb(140, 170, 255) else Col.WHITE
-            cv.px(x, y, dim(base, (50 + v * 200).toInt()))
+        cv.fill(rgb24(0x0A0E1E))
+        cv.vline(31, 0, 22, rgb24(0x182238))
+        catStars.forEachIndexed { i, p ->
+            val v = 0.5f + 0.5f * sinf(t * 1.6f + i * 2.3f)
+            cv.px(p[0], p[1], dim(rgb24(0xDCE6FF), (70 + v * 185).toInt()))
         }
-        cv.fillCircle(55, 6, 4, rgb(250, 225, 90))
-        cv.fillCircle(57, 5, 4, rgb(3, 5, 17))
-        val ph = now % 9000
-        if (ph < 600) {
-            val x = (6 + ph / 20).toInt(); val y = (1 + ph / 90).toInt()
-            for (k in 0 until 5) cv.px(x - k, y - k / 2, dim(Col.WHITE, 255 - k * 50))
+        val m = rgb24(0xFFE047)
+        cv.hline(50, 4, 2, m); cv.px(49, 5, m); cv.px(50, 5, m)
+        cv.vline(49, 6, 2, m); cv.px(50, 6, m); cv.px(50, 7, m)
+        cv.px(50, 8, m); cv.hline(50, 9, 3, m)
+        cv.fillRoundRect(18, 22, 28, 7, 3, rgb24(0xDFC79E))
+        cv.hline(20, 22, 24, rgb24(0xF2E2C4))
+        cv.hline(20, 28, 24, rgb24(0x9C7E54))
+        cv.fillRect(29, 29, 6, 2, rgb24(0x9C7E54))
+        val left = laserUntil - now
+        val a = if (left > 0) (left / 2500f).coerceIn(0f, 1f) else 0f
+        var ex1 = 0; var ey1 = 0; var ex2 = 0; var ey2 = 0
+        if (a > 0) { ex1 = sgn(laserX - 23); ey1 = sgn(laserY - 12); ex2 = sgn(laserX - 38); ey2 = sgn(laserY - 11) }
+        catTabby(ex1, ey1, now % 3500 < 140)
+        catTux(ex2, ey2, (now + 1700) % 3700 < 140)
+        for (i in 0..1) {
+            val p = (t * 0.25f + i * 0.5f) % 1f
+            val x = (if (i == 1) 37 else 23) + (sinf(t * 2 + i) * 1.2f).roundToInt()
+            heart3(x, 7 - (p * 7).toInt(), dim(rgb24(0xFF4D79), (255 * (1 - p)).toInt()))
         }
-        cv.fillRoundRect(13, 26, 38, 6, 3, rgb(205, 185, 145))
-        cv.hline(15, 26, 34, rgb(240, 225, 185))
-        cv.hline(15, 31, 34, rgb(140, 115, 80))
-        val laser = laserUntil > now
-        val lx = laserX + if (laser) (2 * sinf(t * 9)).toInt() else 0
-        val ly = laserY + if (laser) (1.5f * cosf(t * 7)).toInt() else 0
-        var hd1 = 0
-        var hd2 = 0
-        if (laser) {
-            hd1 = if (lx < 22) -1 else if (lx > 30) 1 else 0
-            hd2 = if (lx < 34) -1 else if (lx > 42) 1 else 0
-        } else if (sinf(t * 0.35f) > 0.85f) { hd1 = 1; hd2 = -1 }
-        for (k in 0 until 7) {
-            val s = sinf(t * 1.8f + k * 0.55f) * (k * 0.25f)
-            cv.px(18 - k, 25 + s.roundToInt() + (if (k > 3) 1 else 0), catCol(if (k % 3 == 2) 'D' else 'O'))
-            cv.px(46 + k, 25 - s.roundToInt() + (if (k > 3) 1 else 0), catCol('K'))
+        if (a > 0) {
+            for (k in 1 until trailN) cv.px(trailX[k], trailY[k], dim(rgb24(0x6E1426), (a * (220 - k * 50)).toInt()))
+            val halo = dim(rgb24(0x6E1426), (a * 255).toInt())
+            cv.px(laserX - 1, laserY, halo); cv.px(laserX + 1, laserY, halo); cv.px(laserX, laserY - 1, halo); cv.px(laserX, laserY + 1, halo)
+            cv.px(laserX, laserY, dim(rgb24(0xFF2A4B), (a * 255).toInt()))
         }
-        drawCat(catTabby, 19, 13, hd1)
-        drawCat(catTux, 34, 13, hd2)
-        if ((now / 1700) % 5 == 0L) cv.px(20 + hd1, 13, rgb(3, 5, 17))
-        if ((now / 2300) % 4 == 1L) cv.px(44 + hd2, 13, rgb(3, 5, 17))
-        if (now > nextHeart) {
-            nextHeart = now + 2200 + rnd(2000)
-            fhearts.firstOrNull { !it.on }?.let { it.x = 30f + rnd(5) - 2; it.y = 13f; it.born = now; it.on = true }
-        }
-        for (h in fhearts) {
-            if (!h.on) continue
-            val a = (now - h.born) / 1000f
-            if (a > 4) { h.on = false; continue }
-            heart3((h.x + sinf(a * 3) * 1.5f).toInt(), (h.y - a * 3.2f).toInt(), dim(Col.PINK, (255 - a * 55).toInt()))
-        }
-        if (laser) { cv.px(lx, ly, Col.RED); cv.px(lx + 1, ly, dim(Col.RED, 120)); cv.px(lx, ly + 1, dim(Col.RED, 120)) }
     }
 
     // ===================================================== SCALA MOBILE
-    private val couple = arrayOf(
-        "...##.......", "..####..##..", "..####.####.", "...##..####.", "..######.##.", ".###########", ".###########",
-        ".##########.", "..#########.", "..########..", "..########..", "...#######..", "...###.###..", "...###.###..",
-        "...##...##..", "...##...##..", "...##...##..", "...##...##..", "..###...##..", "........###.",
-    )
-    private val bands = longArrayOf(0x1A2C8C, 0x2448B4, 0x3A78D8, 0x62B4EE, 0xA8DCF0, 0xF4E08A, 0xF8C84A, 0xF4A830, 0xEE8A1E, 0xE07014, 0xD0600E)
-    private fun escY(x: Float) = 31.5f - (x - 4) * 0.47f
+    private val escStars = arrayOf(intArrayOf(5, 2), intArrayOf(17, 5), intArrayOf(29, 1), intArrayOf(41, 4), intArrayOf(58, 2),
+        intArrayOf(11, 8), intArrayOf(36, 7), intArrayOf(62, 6), intArrayOf(23, 9), intArrayOf(47, 9))
+    private fun rampY(x: Int) = (30 - x * 20f / 63).roundToInt()
     private fun escalator(now: Long) {
         val t = now / 1000f
-        for (y in 0 until MH) cv.hline(0, y, MW, rgb24(bands[minOf(10, y / 3)]))
-        val off = (t * 7f) % 18f
+        val top = rgb24(0x0B132B); val bot = rgb24(0xC86D3B)
+        for (y in 0 until MH) cv.hline(0, y, MW, mix(top, bot, y / 31f))
+        val so = kotlin.math.floor(t * 1.5f).toInt()
+        escStars.forEachIndexed { i, p ->
+            val x = ((p[0] - so) % MW + MW) % MW
+            cv.px(x, p[1], dim(Col.WHITE, (110 + 90 * (0.5f + 0.5f * sinf(t * 2 + i))).toInt()))
+        }
+        cv.fillCircle(50, 6, 3, rgb24(0xFFF3C4))
+        val po = (t * 9f) % 16f
         for (i in -1 until 6) {
-            val x0 = i * 18 + 18 - off
-            val x = x0.toInt()
-            val top = escY(x0).toInt() - 18
-            val tt = maxOf(0, top)
-            cv.fillRect(x, tt, 2, 31 - tt, rgb(150, 175, 210))
-            cv.px(x + 4, top + 3, rgb(255, 245, 190))
-            cv.px(x + 7, top + 6, rgb(255, 210, 120))
-            cv.fillRect(x + 9, top + 1, 5, 3, rgb(190, 215, 235))
+            val x = (i * 16 - po + 16).toInt()
+            val ry = rampY(x.coerceIn(0, 63))
+            cv.fillRect(x, 12, 2, ry - 12, rgb24(0x3B4A66))
+            cv.px(x + 6, 13, rgb24(0xFFE8A3))
+            cv.px(x + 10, 15, rgb24(0xFFC46B))
         }
-        cv.fillCircle(29, 13, 13, rgb(246, 238, 205))
-        for (k in 0 until 5) cv.circle(29, 13, 13 - k, mix(rgb(222, 210, 170), rgb(246, 238, 205), k / 5f))
-        cv.fillCircle(31, 11, 9, rgb(248, 242, 215))
+        val step = ((now / 75) % 8).toInt()
         for (x in 0 until MW) {
-            val ys = escY(x.toFloat()).toInt()
-            for (y in ys + 1 until MH) cv.px(x, y, if (y - ys < 3) rgb(38, 34, 48) else rgb(16, 14, 26))
-            cv.px(x, ys - 8, rgb(30, 28, 36))
+            val led = ((x - step) % 8 + 8) % 8 == 0
+            cv.px(x, rampY(x) - 7, if (led) rgb24(0xFFD166) else rgb24(0x1B2233))
         }
-        val lo = (t * 7f) % 11f
-        var lx = -lo
-        while (lx < 70) { val y = escY(lx).toInt() + 6; if (y < MH) cv.px(lx.toInt(), y, rgb(90, 120, 170)); lx += 11 }
-        val so = (t * 6f) % 6f
-        var s = -so
-        while (s < 70) { val x = s.toInt(); val y = escY(s).toInt(); cv.px(x, y, rgb(255, 190, 60)); cv.px(x + 1, y, rgb(200, 130, 30)); s += 6 }
-        val cx = 26
-        val base = escY((cx + 4).toFloat()).toInt()
-        for (r in 0 until 20) for (k in 0 until 12) if (couple[r][k] == '#') cv.px(cx + k, base - 19 + r, rgb(12, 10, 20))
-        cv.px(cx + 3, base - 19, rgb(60, 40, 40))
+        for (x in 0 until MW) {
+            val y = rampY(x)
+            cv.vline(x, y, MH - y, rgb24(0x2B3342))
+            cv.px(x, y, rgb24(0x94A3B8))
+            if (((x - step) % 8 + 8) % 8 == 0) { cv.px(x, y + 1, rgb24(0x94A3B8)); cv.px(x, y + 2, rgb24(0x475569)) }
+        }
+        cv.hline(24, 22, 7, rgb24(0x94A3B8))
+        cv.hline(30, 20, 6, rgb24(0x94A3B8))
+        val d = rgb24(0x0F1420); val g = rgb24(0xFFD166)
+        cv.fillRect(27, 8, 3, 3, d); cv.fillRect(26, 11, 4, 1, d); cv.fillRect(26, 12, 5, 7, d)
+        cv.vline(26, 19, 3, d); cv.vline(28, 19, 3, d); cv.px(25, 21, d); cv.px(29, 21, d)
+        cv.fillRect(31, 6, 3, 3, d); cv.fillRect(31, 9, 4, 1, d); cv.fillRect(30, 10, 5, 7, d)
+        cv.hline(27, 12, 4, d); cv.hline(27, 13, 4, d)
+        cv.vline(31, 17, 3, d); cv.vline(33, 17, 3, d); cv.px(34, 19, d); cv.px(30, 19, d)
+        cv.px(27, 8, g); cv.px(26, 9, g); cv.vline(25, 12, 6, g); cv.px(26, 11, g)
+        cv.px(33, 6, g); cv.px(34, 7, g); cv.vline(35, 10, 6, g); cv.px(35, 9, g)
         val beat = abs(sinf(t * 2.6f))
-        heart3(cx + 5, base - 23 - (if (beat > 0.7f) 1 else 0), dim(rgb(255, 40, 80), (150 + beat * 105).toInt()))
+        heart3(29, 2 - (if (beat > 0.7f) 1 else 0), dim(rgb24(0xFF4D79), (150 + beat * 105).toInt()))
     }
 
     // ============================================================== KOI
+    // due koi da 7 segmenti, ondulazione crescente verso la coda; tocco = onde + cibo dorato
     private var koiCx = 32f
     private var koiCy = 16f
-    private var koiTx = 32f
-    private var koiTy = 16f
-    private var koiFoodUntil = 0L
-    private var foodX = 0
-    private var foodY = 0
-    private fun koiPos(f: Int, tt: Float): Pair<Float, Float> =
-        if (f == 0) Pair(koiCx + 22 * sinf(tt * 0.42f), koiCy + 10 * sinf(tt * 0.84f + 0.6f))
-        else Pair(koiCx + 20 * sinf(-tt * 0.37f + 2.2f), koiCy + 9 * sinf(tt * 0.61f + 1.3f))
-    private fun pad(x: Int, y: Int, r: Int, notch: Float, flower: Boolean) {
-        cv.fillCircle(x, y, r, rgb(25, 120, 60))
-        cv.circle(x, y, r, rgb(40, 170, 85))
-        for (k in 0..r) cv.px(x + (k * cosf(notch)).roundToInt(), y + (k * sinf(notch)).roundToInt(), rgb(4, 14, 42))
+    private class Ripple(var x: Int = 0, var y: Int = 0, var t: Long = 0)
+    private val rings = Array(4) { Ripple() }
+    private class Food(var x: Float = 0f, var y: Float = 0f, var t: Long = 0, var on: Boolean = false)
+    private val food = Array(6) { Food() }
+    private var lastFood = 0L
+    private fun koiPath(f: Int, tt: Float): Pair<Float, Float> =
+        if (f == 0) Pair(koiCx + 21 * sinf(tt * 0.45f), koiCy + 9 * sinf(tt * 0.9f + 0.6f))
+        else Pair(koiCx + 19 * sinf(-tt * 0.39f + 2.2f), koiCy + 8 * sinf(tt * 0.66f + 1.3f))
+    private fun lily(x: Int, y: Int, r: Int, notch: Float, flower: Boolean) {
+        cv.fillCircle(x, y, r, rgb24(0x1E7A46))
+        cv.circle(x, y, r, rgb24(0x34A866))
+        for (k in 0..r) {
+            cv.px(x + (k * cosf(notch)).roundToInt(), y + (k * sinf(notch)).roundToInt(), rgb24(0x051B2C))
+            cv.px(x + (k * cosf(notch + 0.35f)).roundToInt(), y + (k * sinf(notch + 0.35f)).roundToInt(), rgb24(0x051B2C))
+        }
         if (flower) {
-            cv.px(x - 1, y - 1, rgb(255, 130, 190)); cv.px(x + 1, y - 1, rgb(255, 130, 190))
-            cv.px(x, y - 2, rgb(255, 160, 210)); cv.px(x, y, rgb(255, 130, 190)); cv.px(x, y - 1, Col.YELLOW)
+            val p = rgb24(0xFF8FAB)
+            cv.px(x - 1, y, p); cv.px(x + 1, y, p); cv.px(x, y - 1, p); cv.px(x, y + 1, p); cv.px(x, y, Col.YELLOW)
         }
     }
     private val skin = arrayOf(
-        intArrayOf(rgb(250, 250, 245), rgb(250, 250, 245), rgb(240, 70, 30), rgb(250, 250, 245), rgb(240, 90, 30), rgb(240, 70, 30), rgb(250, 250, 245), rgb(255, 140, 60)),
-        intArrayOf(rgb(255, 200, 40), rgb(255, 190, 40), rgb(255, 170, 30), rgb(30, 30, 30), rgb(255, 170, 30), rgb(255, 150, 20), rgb(255, 170, 30), rgb(255, 210, 90)),
+        intArrayOf(rgb24(0xF8FAFC), rgb24(0xFF551A), rgb24(0xF8FAFC), rgb24(0xFF551A), rgb24(0xFF551A), rgb24(0xF8FAFC), rgb24(0xF8FAFC), rgb24(0xF8FAFC)),
+        intArrayOf(rgb24(0xFFB81C), rgb24(0xFFB81C), rgb24(0x1E2430), rgb24(0xFFB81C), rgb24(0xFFB81C), rgb24(0x1E2430), rgb24(0xFFB81C), rgb24(0xFFD166)),
     )
     private fun koi(now: Long) {
         val t = now / 1000f
-        koiCx += (koiTx - koiCx) * 0.02f; koiCy += (koiTy - koiCy) * 0.02f
-        if (koiFoodUntil <= now) { koiTx = 32f; koiTy = 16f }
+        val target = food.filter { it.on }.minByOrNull { it.t }
+        val tx = target?.x ?: 32f
+        val ty = target?.y ?: 16f
+        koiCx += (tx - koiCx) * 0.025f; koiCy += (ty - koiCy) * 0.025f
         for (y in 0 until MH) for (x in 0 until MW) {
-            val v = sinf(x * 0.33f + t * 1.1f) + sinf(y * 0.47f - t * 0.9f) + sinf((x + y) * 0.21f + t * 0.6f)
-            cv.px(x, y, if (v > 2.15f) rgb(22, 62, 120) else if (v > 1.5f) rgb(12, 38, 86) else rgb(4, 14, 42))
+            val v = sinf(x * 0.31f + t * 1.1f) + sinf(y * 0.45f - t * 0.9f) + sinf((x + y) * 0.2f + t * 0.6f)
+            cv.px(x, y, if (v > 2.2f) rgb(24, 70, 110) else if (v > 1.6f) rgb(12, 46, 78) else rgb24(0x051B2C))
         }
-        pad(9, 6, 4, 0.6f + sinf(t * 0.3f) * 0.1f, false)
-        pad(54, 24, 5, 3.6f, true)
-        pad(58, 5, 2, 2.0f, false)
-        if (koiFoodUntil > now) {
-            val a = 4000 - (koiFoodUntil - now)
-            if (a < 1200) cv.circle(foodX, foodY, (a / 200).toInt(), dim(rgb(120, 180, 255), (255 - a / 5).toInt()))
-            cv.px(foodX, foodY, rgb(230, 190, 120))
+        lily(8, 6, 4, 0.6f + sinf(t * 0.3f) * 0.1f, false)
+        lily(55, 24, 4, 3.6f, true)
+        lily(57, 5, 3, 2.0f, false)
+        for (r in rings) {
+            if (r.t == 0L) continue
+            val a = now - r.t
+            if (a > 1400) { r.t = 0; continue }
+            cv.circle(r.x, r.y, (a / 180).toInt(), dim(rgb(140, 190, 255), (220 - a * 220 / 1400).toInt()))
+            if (a > 400) cv.circle(r.x, r.y, ((a - 400) / 180).toInt(), dim(rgb(140, 190, 255), (150 - (a - 400) * 150 / 1000).toInt()))
         }
         for (f in 0..1) {
-            val px = FloatArray(8)
-            val py = FloatArray(8)
-            for (s in 0 until 8) { val p = koiPos(f, t - s * 0.11f); px[s] = p.first; py[s] = p.second }
-            val dx = px[6] - px[7]; val dy = py[6] - py[7]
-            val len = sqrt(dx * dx + dy * dy) + 0.001f
-            val nx = -dy / len; val ny = dx / len
-            val flap = sinf(t * 8 + f) * 1.4f
-            cv.px((px[7] + nx * (1.5f + flap)).roundToInt(), (py[7] + ny * (1.5f + flap)).roundToInt(), skin[f][7])
-            cv.px((px[7] - nx * (1.5f - flap)).roundToInt(), (py[7] - ny * (1.5f - flap)).roundToInt(), skin[f][7])
-            for (s in 7 downTo 0) {
-                cv.px(px[s].roundToInt(), py[s].roundToInt(), skin[f][s])
-                if (s <= 5) {
-                    val a = if (s == 0) 1 else s - 1
-                    val b = if (s == 0) 1 else s
-                    val ddx = if (s == 0) px[0] - px[1] else px[a] - px[b]
-                    val ddy = if (s == 0) py[0] - py[1] else py[a] - py[b]
-                    val l = sqrt(ddx * ddx + ddy * ddy) + 0.001f
-                    val w = if (s <= 3) 1.0f else 0.6f
-                    cv.px((px[s] - ddy / l * w).roundToInt(), (py[s] + ddx / l * w).roundToInt(), skin[f][s])
-                    if (s in 1..3) cv.px((px[s] + ddy / l * w).roundToInt(), (py[s] - ddx / l * w).roundToInt(), skin[f][s])
+            val px = FloatArray(7)
+            val py = FloatArray(7)
+            for (i in 0 until 7) {
+                val (x0, y0) = koiPath(f, t - i * 0.17f)
+                val (x1, y1) = koiPath(f, t - i * 0.17f - 0.05f)
+                val dx = x0 - x1; val dy = y0 - y1
+                val l = sqrt(dx * dx + dy * dy) + 0.001f
+                val lat = sinf(t * 7.5f - i * 0.8f + f * 2.1f) * (i * 0.38f)
+                px[i] = x0 - dy / l * lat; py[i] = y0 + dx / l * lat
+            }
+            for (i in 6 downTo 0) {
+                val dx = if (i > 0) px[i - 1] - px[i] else px[0] - px[1]
+                val dy = if (i > 0) py[i - 1] - py[i] else py[0] - py[1]
+                val l = sqrt(dx * dx + dy * dy) + 0.001f
+                val nx = -dy / l; val ny = dx / l
+                val w = if (i <= 1) 2 else if (i <= 4) 3 else 1
+                for (k in 0 until w) {
+                    val o = k - (w - 1) / 2f
+                    cv.px((px[i] + nx * o).roundToInt(), (py[i] + ny * o).roundToInt(), skin[f][i])
                 }
             }
-            cv.px(px[0].roundToInt(), py[0].roundToInt(), if (f == 0) rgb(255, 255, 255) else rgb(255, 230, 120))
+            val dx = px[5] - px[6]; val dy = py[5] - py[6]
+            val l = sqrt(dx * dx + dy * dy) + 0.001f
+            val wag = sinf(t * 9 + f * 2) * 1.5f
+            cv.px((px[6] - dx / l - dy / l * wag).roundToInt(), (py[6] - dy / l + dx / l * wag).roundToInt(), skin[f][7])
+            for (fd in food) if (fd.on && abs(fd.x - px[0]) < 2 && abs(fd.y - py[0]) < 2) fd.on = false
+        }
+        for (fd in food) {
+            if (!fd.on) continue
+            if (now - fd.t > 9000) { fd.on = false; continue }
+            cv.px(fd.x.toInt(), fd.y.toInt(), if ((now / 300) % 2 == 1L) rgb24(0xFFD166) else rgb24(0xE0A82E))
         }
     }
 

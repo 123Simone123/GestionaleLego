@@ -127,8 +127,13 @@ object S {
     val privateFlight = L("Privato", "Private", "Privat", "Privat")
     val watchTitle = L("Flight Watch (segui un volo)", "Flight Watch (pin a flight)", "Flight Watch (följ ett flyg)", "Flight Watch (urmărește un zbor)")
     val watchSub = L("Segue un solo volo dal decollo all'atterraggio: rotta, avanzamento, quota ed ETA", "Follows one flight from take-off to landing: route, progress, altitude and ETA", "Följer ett flyg från start till landning: rutt, förlopp, höjd och ETA", "Urmărește un zbor de la decolare la aterizare: rută, progres, altitudine și ETA")
-    val callsignHint = L("Callsign es. SAS1420", "Callsign e.g. SAS1420", "Anropssignal t.ex. SAS1420", "Indicativ ex. SAS1420")
-    val callsignNote = L("Usa il callsign ICAO (SAS1420, NOZ123…), non il numero commerciale.", "Use the ICAO callsign (SAS1420, NOZ123…), not the marketing flight number.", "Använd ICAO-anropssignalen (SAS1420, NOZ123…), inte det kommersiella flygnumret.", "Folosește indicativul ICAO (SAS1420, NOZ123…), nu numărul comercial.")
+    val callsignHint = L("Volo es. SK1420 o SAS1420", "Flight e.g. SK1420 or SAS1420", "Flyg t.ex. SK1420 eller SAS1420", "Zbor ex. SK1420 sau SAS1420")
+    val callsignNote = L(
+        "Vanno bene sia il numero volo commerciale (SK1420, DY4312, AZ204) sia il callsign ICAO (SAS1420): l'app li converte. Se la compagnia usa un callsign diverso dal numero (es. SAS51K), scrivi quello.",
+        "Both the commercial flight number (SK1420, DY4312, AZ204) and the ICAO callsign (SAS1420) work: the app converts them. If the airline flies under a different callsign (e.g. SAS51K), enter that one.",
+        "Både det kommersiella flygnumret (SK1420, DY4312, AZ204) och ICAO-anropssignalen (SAS1420) fungerar: appen konverterar dem. Om flygbolaget använder en annan anropssignal (t.ex. SAS51K), ange den.",
+        "Merg atât numărul de zbor comercial (SK1420, DY4312, AZ204), cât și indicativul ICAO (SAS1420): aplicația le convertește. Dacă compania folosește alt indicativ (ex. SAS51K), scrie-l pe acela.",
+    )
     val geofenceTitle = L("Zona e priorità", "Area & priority", "Område & prioritet", "Zonă și prioritate")
     val radiusKm = L("Raggio: %d km", "Radius: %d km", "Radie: %d km", "Rază: %d km")
     val altitudeRange = L("Quota: %,d – %,d ft", "Altitude: %,d – %,d ft", "Höjd: %,d – %,d ft", "Altitudine: %,d – %,d ft")
@@ -234,11 +239,11 @@ object S {
     val ambientTitle = L("Screensaver ambient (%d modalità)", "Ambient screensavers (%d modes)", "Ambient-skärmsläckare (%d lägen)", "Screensavere ambient (%d moduri)")
     val ambientSub = L("Luce d'atmosfera serale. Gli effetti interattivi reagiscono al tocco sull'anteprima LED in alto.", "Evening mood lighting. Interactive effects react when you tap the LED preview above.", "Stämningsljus för kvällen. Interaktiva effekter reagerar när du trycker på LED-förhandsvisningen.", "Lumină ambientală de seară. Efectele interactive reacționează când atingi previzualizarea LED de sus.")
     val fxCats = L("Gatti sul cuscino (interattivo)", "Cozy cats (interactive)", "Mysiga katter (interaktiv)", "Pisici pe pernă (interactiv)")
-    val fxCatsDesc = L("Un tigrato e un gatto tuxedo guardano le stelle: tocca per il puntatore laser", "A tabby and a tuxedo cat watch the stars: tap for a laser pointer", "En tigrerad och en smokingkatt tittar på stjärnorna: tryck för laserpekare", "O pisică tigrată și una tuxedo privesc stelele: atinge pentru laser")
+    val fxCatsDesc = L("Un tigrato e un tuxedo sul trespolo: tocca o trascina sull'anteprima e seguono il laser con gli occhi", "A tabby and a tuxedo cat on their perch: tap or drag on the preview and their eyes follow the laser", "En tigrerad katt och en smokingkatt på sin pinne: tryck eller dra på förhandsvisningen så följer ögonen lasern", "O pisică tigrată și una tuxedo pe stinghie: atinge sau trage pe previzualizare și ochii urmăresc laserul")
     val fxEscalator = L("Abbraccio sulla scala mobile", "Escalator embrace", "Kram i rulltrappan", "Îmbrățișare pe scara rulantă")
     val fxEscalatorDesc = L("Coppia abbracciata su due gradini, controluce sulla luna, mentre la stazione scorre", "A couple hugging on two steps against the moon while the station scrolls by", "Ett par kramas på två trappsteg i månljuset medan stationen glider förbi", "Un cuplu îmbrățișat pe două trepte, în lumina lunii, în timp ce stația trece")
     val fxKoi = L("Stagno delle carpe koi (interattivo)", "Zen koi pond (interactive)", "Koidamm (interaktiv)", "Iaz cu crapi koi (interactiv)")
-    val fxKoiDesc = L("Ninfee, riflessi dell'acqua e due koi: tocca per lanciare una briciola", "Lily pads, water caustics and two koi: tap to drop food", "Näckrosor, vattenreflexer och två koi: tryck för att mata", "Nuferi, reflexe în apă și doi koi: atinge ca să le dai mâncare")
+    val fxKoiDesc = L("Ninfee, riflessi dell'acqua e due koi articolate: tocca o trascina per onde e cibo", "Lily pads, water caustics and two swimming koi: tap or drag for ripples and food", "Näckrosor, vattenreflexer och två simmande koi: tryck eller dra för ringar och mat", "Nuferi, reflexe în apă și doi koi care înoată: atinge sau trage pentru valuri și mâncare")
     val fxJelly = L("Meduse bioluminescenti", "Bioluminescent jellyfish", "Självlysande maneter", "Meduze bioluminescente")
     val fxJellyDesc = L("Quattro meduse ipnotiche con spinta a due fasi e tentacoli fluttuanti", "Four hypnotic jellyfish with two-phase propulsion and flowing tentacles", "Fyra hypnotiska maneter med tvåfasig simning och böljande tentakler", "Patru meduze hipnotice cu propulsie în două faze și tentacule unduitoare")
     val fxFire = L("Camino realistico", "Realistic fireplace", "Realistisk brasa", "Șemineu realist")
@@ -304,8 +309,8 @@ object S {
     val alertEmergency = L("Squawk d'emergenza (7700/7600/7500)", "Emergency squawks (7700/7600/7500)", "Nödsquawk (7700/7600/7500)", "Squawk de urgență (7700/7600/7500)")
     val alertRare = L("Widebody e aerei rari", "Widebodies and rare aircraft", "Widebody och ovanliga flygplan", "Avioane widebody și rare")
     val alertFav = L("Voli preferiti", "Favourite flights", "Favoritflyg", "Zboruri favorite")
-    val favFlights = L("Voli preferiti (callsign)", "Favourite flights (callsign)", "Favoritflyg (anropssignal)", "Zboruri favorite (indicativ)")
-    val favAirlines = L("Compagnie preferite (ICAO)", "Favourite airlines (ICAO)", "Favoritflygbolag (ICAO)", "Companii favorite (ICAO)")
+    val favFlights = L("Voli preferiti (SK1420 o SAS1420)", "Favourite flights (SK1420 or SAS1420)", "Favoritflyg (SK1420 eller SAS1420)", "Zboruri favorite (SK1420 sau SAS1420)")
+    val favAirlines = L("Compagnie preferite (SK o SAS)", "Favourite airlines (SK or SAS)", "Favoritflygbolag (SK eller SAS)", "Companii favorite (SK sau SAS)")
     val rareTypes = L("Tipi rari", "Rare types", "Ovanliga typer", "Tipuri rare")
     val airportsTitle = L("Aeroporti e dati", "Airports & data", "Flygplatser & data", "Aeroporturi și date")
     val metarCodes = L("METAR (codici ICAO)", "METAR (ICAO codes)", "METAR (ICAO-koder)", "METAR (coduri ICAO)")

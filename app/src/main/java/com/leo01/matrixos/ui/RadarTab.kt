@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leo01.matrixos.data.Airlines
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.Flight
+import com.leo01.matrixos.data.FlightCodes
 import com.leo01.matrixos.data.PhoneLocation
 import com.leo01.matrixos.i18n.S
 import kotlinx.coroutines.launch
@@ -235,11 +236,18 @@ private fun WatchCard(vm: BoardVm) {
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Field(cs, { cs = it.uppercase().take(9) }, S.callsignHint.t, Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            SmallBtn("PIN", C.Amber, filled = true) { if (cs.isNotBlank()) { vm.cmd("watch", "cs" to cs.trim()); cs = "" } }
+            SmallBtn("PIN", C.Amber, filled = true) {
+                if (cs.isNotBlank()) {
+                    val icao = FlightCodes.flight(cs)
+                    vm.cmd("watch", "cs" to icao)
+                    if (icao != cs.trim().uppercase()) vm.toast.value = FlightCodes.label(cs)
+                    cs = ""
+                }
+            }
         }
         val favs = cfg.optString("favFlights").split(",").map { it.trim() }.filter { it.isNotBlank() }
         if (favs.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            favs.take(4).forEach { f -> Chip(f, w?.cs == f, C.Amber) { vm.cmd("watch", "cs" to f) } }
+            favs.take(4).forEach { f -> Chip(f, w?.cs == FlightCodes.flight(f), C.Amber) { vm.cmd("watch", "cs" to FlightCodes.flight(f)) } }
         }
         Text(S.callsignNote.t, color = C.Sub, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         if (w?.on == true) {

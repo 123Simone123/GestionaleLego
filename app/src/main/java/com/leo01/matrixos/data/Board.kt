@@ -236,7 +236,11 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
                     catch (e: Exception) { toast.value = S.toastUnreachable.now() }
                 }
             }
-            Conn.CLOUD -> if (!cloud.publish("cmd", s.toByteArray())) toast.value = S.toastUnreachable.now()
+            Conn.CLOUD -> {
+                // il laser trascinato manda un comando ogni 60 ms: QoS 0 per non intasare il broker
+                val qos = if (o.optString("cmd") == "fxtap") 0 else 1
+                if (!cloud.publish("cmd", s.toByteArray(), qos)) toast.value = S.toastUnreachable.now()
+            }
             else -> {
                 // anteprima: il display virtuale esegue il comando
                 sim.handle(o)

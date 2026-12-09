@@ -128,6 +128,7 @@ class Sim {
             "pixel" -> System.arraycopy(pixel, 0, cv.buf, 0, pixel.size)
             "ambient" -> fx.render(fxName, now)
             "snake", "flappy" -> gameRender(now)
+            "fids" -> vFids(now)
             else -> vPlaceholder(view)
         }
         return IntArray(cv.buf.size) { if (cv.buf[it] == 0) 0 else (0xFF000000.toInt() or cv.buf[it]) }
@@ -289,39 +290,51 @@ class Sim {
         val n = s.length
         when (msgAnim) {
             "plane" -> {
-                val period = 64 + 20 + cv.wB(s) + 10
-                val x = 64 - ((t * 24 / 1000) % period).toInt()
-                drawLogo(x, 12, rgb(0, 60, 160), Col.WHITE)
-                cv.line(x + 13, 15, x + 18, 15, Col.GREY)
-                cv.fillRect(x + 18, 11, cv.wB(s) + 4, 10, dim(c, 40))
-                cv.txtB(x + 20, 12, s, c)
+                // aereo fermo a sinistra, cavo e striscione che scorre da destra in x 23..63
+                drawLogo(2, 12, rgb(0, 60, 160), Col.WHITE)
+                cv.line(15, 15, 22, 15, Col.GREY)
+                val w = cv.wB(s)
+                val x = 64 - ((t * 24 / 1000) % (41 + w + 4)).toInt()
+                cv.clip(23, 0, 63, MH - 1)
+                cv.fillRect(x - 2, 11, w + 4, 10, dim(c, 40))
+                cv.txtB(x, 12, s, c)
+                cv.noClip()
             }
             "heart" -> {
                 val beat = abs(sin(t / 260.0)).toFloat()
                 drawHeart(2, if (beat > 0.6f) 11 else 12, dim(Col.RED, 120 + (135 * beat).toInt()), 1)
-                when {
-                    n <= 4 -> cv.txtB(13 + (51 - cv.wB(s, 2)) / 2, 9, s, c, 2)
-                    n <= 8 -> cv.txtB(13 + (51 - cv.wB(s)) / 2, 12, s, c)
-                    else -> cv.marquee(13, 63, 9, s, c, true, now, 26, 2)
-                }
+                cv.marquee(13, 63, 9, s, c, true, t, 26, 2, always = true)
             }
             "ticker" -> {
                 cv.txtSC(0, "ATC DISPATCH", Col.GREEN)
                 var x = 0
                 while (x < MW) { cv.px(x, 7, if ((x / 2 + t / 120) % 4 != 0L) dim(Col.AMBER, 90) else Col.AMBER); x += 2 }
-                when {
-                    n <= 5 -> cv.txtBC(13, s, c, 2)
-                    n <= 10 -> cv.txtBC(17, s, c)
-                    else -> cv.marquee(0, 63, 13, s, c, true, now, 26, 2)
-                }
+                cv.marquee(0, 63, 13, s, c, true, t, 26, 2, always = true)
             }
             "static" -> when {
                 n <= 5 -> cv.txtBC(9, s, c, 2)
                 n <= 10 -> cv.txtBC(12, s, c)
                 else -> { var line = 0; while (line < 4 && line * 10 < n) { cv.txtB(1, line * 8, s.substring(line * 10, minOf(n, line * 10 + 10)), c); line++ } }
             }
-            else -> if (n <= 5) cv.txtBC(9, s, c, 2) else cv.marquee(0, 63, 9, s, c, true, now, 30, 2)
+            else -> if (n <= 5) cv.txtBC(9, s, c, 2) else cv.marquee(0, 63, 9, s, c, true, t, 30, 2, always = true)
         }
+    }
+
+    /** Anteprima del tabellone partenze (il display vero usa i dati Swedavia). */
+    private fun vFids(now: Long) {
+        cv.fillRect(0, 0, MW, 7, rgb(20, 20, 30))
+        cv.txtS(1, 1, "DEPARTURES ARN", Col.AMBER)
+        val rows = arrayOf(arrayOf("SK1420", "CPH", "14:25"), arrayOf("LH2415", "MUC", "15:10"))
+        rows.forEachIndexed { i, r ->
+            val y = 10 + i * 11
+            cv.txtS(1, y, r[0], Col.WHITE)
+            cv.txtS(27, y, r[1], Col.CYAN)
+            cv.txtSR(63, y, r[2], Col.YELLOW)
+        }
+        // "flip" dei caratteri come in un tabellone split-flap
+        val flip = ((now / 90) % 40).toInt()
+        if (flip < 6) cv.fillRect(27 + (flip % 3) * 4, 10, 3, 5, rgb(60, 60, 70))
+        cv.hline(0, 20, MW, rgb(30, 30, 40))
     }
 
     private fun vPlaceholder(v: String) {

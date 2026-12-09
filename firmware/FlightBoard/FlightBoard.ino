@@ -74,7 +74,7 @@ void handleCmd(JsonObjectConst c) {
   else if (cmd == "prev") stepView(-1);
   else if (cmd == "auto") { cfg.autoCycle = c["on"] | true; if (cfg.autoCycle) ui.pinned = false; saveAt = now + 1500; }
   else if (cmd == "pin") ui.pinned = c["on"] | !ui.pinned;
-  else if (cmd == "bri") { cfg.bri = constrain((int)(c["v"] | 85), 5, 85); saveAt = now + 2000; }
+  else if (cmd == "bri") { cfg.bri = constrain((int)(c["v"] | 85), 1, 100); saveAt = now + 2000; }
   else if (cmd == "night") ui.nightForced = c["on"] | !ui.nightForced;
   else if (cmd == "power") ui.power = c["on"] | !ui.power;
   else if (cmd == "wake") { ui.wakeUntil = now + 60000; ui.power = true; }
@@ -323,7 +323,8 @@ static void pushToMatrix(bool off) {
   const int N = MW * MH;
   if (off) { memset(dst, 0, N * 2); matrix.show(); return; }
   bool red = ui.nightActive && cfg.nightMode == "red";
-  int f = red ? 60 : ui.effBri * 255 / 100;  // tetto 85% per l'alimentatore da 3 A
+  // 100% nell'app = 215/255 di PWM: tetto sicuro per l'alimentazione USB-C
+  int f = red ? 60 : ui.effBri * 215 / 100;
   for (int i = 0; i < N; i++) {
     uint16_t c = src[i];
     int idx = cfg.rotate180 ? N - 1 - i : i;
@@ -339,9 +340,9 @@ static void updateBrightness(uint32_t now) {
   int b = cfg.bri;
   if (cfg.autoDim && ui.lux >= 0) {
     float k = constrain(log10f(ui.lux + 1) / 2.5f, 0.0f, 1.0f);  // ~300 lux = pieno
-    b = 6 + (int)((cfg.bri - 6) * k);
+    b = min(cfg.bri, 6) + (int)((cfg.bri - min(cfg.bri, 6)) * k);
   }
-  ui.effBri = constrain(b, 3, 85);
+  ui.effBri = constrain(b, 1, 100);
   bool autoNight = cfg.autoDim && ui.lux >= 0 && ui.lux < cfg.nightLux && cfg.nightMode != "none";
   ui.nightActive = ui.nightForced || ui.schedMode == "night" || autoNight;
   bool awake = (int32_t)(ui.wakeUntil - now) > 0 || ((int32_t)(ui.interruptUntil - now) > 0 && ui.interruptView.length()) || ui.msgOn;

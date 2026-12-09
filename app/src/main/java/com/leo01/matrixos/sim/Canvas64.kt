@@ -134,19 +134,18 @@ class Canvas64 {
     fun txtSC(y: Int, s: String, c: Int) = txtS((MW - wS(s)) / 2 + 1, y, s, c)
     fun txtBC(y: Int, s: String, c: Int, size: Int = 1) = txtB((MW - wB(s, size)) / 2 + 1, y, s, c, size)
 
-    fun marquee(x0: Int, x1: Int, y: Int, s: String, c: Int, big: Boolean, now: Long, speed: Int = 22, size: Int = 1) {
+    /** Scorrimento nella zona x0..x1: il testo entra dal bordo destro ed esce a sinistra (come il firmware). */
+    fun marquee(x0: Int, x1: Int, y: Int, s: String, c: Int, big: Boolean, now: Long, speed: Int = 22, size: Int = 1, always: Boolean = false) {
         val w = if (big) wB(s, size) else wS(s)
         val span = x1 - x0 + 1
         clip(x0, 0, x1, MH - 1)
-        if (w <= span) {
+        if (w <= span && !always) {
             if (big) txtB(x0, y, s, c, size) else txtS(x0, y, s, c)
         } else {
-            val period = w + 14
+            val period = span + w
             val off = ((now * speed / 1000) % period).toInt()
-            for (k in 0..1) {
-                val x = x0 - off + k * period
-                if (big) txtB(x, y, s, c, size) else txtS(x, y, s, c)
-            }
+            val x = x1 + 1 - off
+            if (big) txtB(x, y, s, c, size) else txtS(x, y, s, c)
         }
         noClip()
     }

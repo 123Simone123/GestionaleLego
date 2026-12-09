@@ -79,7 +79,7 @@ struct Config {
   String favAirlines = "SAS,NOZ,FIN";
   String favFlights = "";
   String rareTypes = "A359,A35K,B77W,B772,B77L,B789,B788,B78X,A388,B748,B744,A346,A343,A333,A332,A339,B763,A124,C17,AN22";
-  int bri = 85;  // percento (tetto hardware 85)
+  int bri = 100;  // percento nell'app (100 = 215/255 di PWM)
   bool autoDim = true;
   int nightLux = 3;
   String nightMode = "red";  // red | off | none

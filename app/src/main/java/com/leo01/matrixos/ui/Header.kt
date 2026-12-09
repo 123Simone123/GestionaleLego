@@ -107,7 +107,7 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.WbSunny, null, tint = C.Amber, modifier = Modifier.size(14.dp))
                 NeonSlider(
-                    bri, 5f..85f,
+                    bri, 1f..100f,
                     onChange = { dragging = true; bri = it; vm.cmd("bri", "v" to it.toInt()) },
                     onDone = { dragging = false },
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),

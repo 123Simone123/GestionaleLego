@@ -24,6 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -316,8 +318,28 @@ fun SwitchRow(title: String, sub: String = "", checked: Boolean, onChange: (Bool
 fun LedMatrix(
     frame: IntArray?, modifier: Modifier = Modifier, dimmed: Boolean = false, onTap: ((Int, Int) -> Unit)? = null,
 ) {
+    // tocco e trascinamento: coordinate 0..63 / 0..31 inviate subito e poi ogni 60 ms mentre il dito si muove;
+    // il gesto viene consumato, così la pagina non scorre mentre muovi il laser
+    val tap by rememberUpdatedState(onTap)
     val tapMod = if (onTap != null) Modifier.pointerInput(Unit) {
-        detectTapGestures { o -> onTap((o.x / size.width * 64).toInt().coerceIn(0, 63), (o.y / size.height * 32).toInt().coerceIn(0, 31)) }
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            fun send(p: Offset) = tap?.invoke((p.x / size.width * 64).toInt().coerceIn(0, 63), (p.y / size.height * 32).toInt().coerceIn(0, 31))
+            send(down.position)
+            var last = System.currentTimeMillis()
+            var pending: Offset? = null
+            while (true) {
+                val ev = awaitPointerEvent()
+                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                if (!ch.pressed) break
+                ch.consume()
+                pending = ch.position
+                val now = System.currentTimeMillis()
+                if (now - last >= 60) { send(ch.position); last = now; pending = null }
+            }
+            pending?.let { send(it) }
+        }
     } else Modifier
     Canvas(
         modifier

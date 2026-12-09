@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.Conn
 import com.leo01.matrixos.data.CloudCfg
+import com.leo01.matrixos.data.FlightCodes
 import com.leo01.matrixos.data.PhoneLocation
 import com.leo01.matrixos.i18n.I18n
 import com.leo01.matrixos.i18n.Lang
@@ -150,8 +151,8 @@ fun SettingsScreen(vm: BoardVm) {
             SwitchRow(S.alertEmergency.t, checked = cfg.optBoolean("alertEmergency", true)) { save("alertEmergency", it) }
             SwitchRow(S.alertRare.t, checked = cfg.optBoolean("alertRare", true)) { save("alertRare", it) }
             SwitchRow(S.alertFav.t, checked = cfg.optBoolean("alertFav", true)) { save("alertFav", it) }
-            ListField(S.favFlights.t, "favFlights", cfg.optString("favFlights"), "SAS1420, NOZ4AL", vm)
-            ListField(S.favAirlines.t, "favAirlines", cfg.optString("favAirlines"), "SAS, NOZ, FIN", vm)
+            ListField(S.favFlights.t, "favFlights", cfg.optString("favFlights"), "SK1420, SAS1420, DY4312", vm)
+            ListField(S.favAirlines.t, "favAirlines", cfg.optString("favAirlines"), "SK, DY, AY / SAS, NOZ", vm)
             ListField(S.rareTypes.t, "rareTypes", cfg.optString("rareTypes"), "A359, B77W, A388", vm)
         }
 
@@ -205,7 +206,16 @@ private fun ListField(label: String, key: String, value: String, ph: String, vm:
     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Field(v, { v = it.uppercase() }, ph, Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
-        SmallBtn(S.save.t.uppercase()) { vm.saveConfig(JSONObject().put(key, v.replace(" ", "")), S.saved.now()) }
+        SmallBtn(S.save.t.uppercase()) {
+            // numeri volo commerciali e codici IATA vengono convertiti in ICAO (SK1420 -> SAS1420, SK -> SAS)
+            val clean = when (key) {
+                "favFlights" -> FlightCodes.flightList(v)
+                "favAirlines" -> FlightCodes.airlineList(v)
+                else -> v.replace(" ", "")
+            }
+            v = clean
+            vm.saveConfig(JSONObject().put(key, clean), S.saved.now())
+        }
     }
 }
 
