@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mirino con il rettangolo consigliato verde e il punto sul terzo -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M30,40 L30,30 L40,30 M68,30 L78,30 L78,40 M78,68 L78,78 L68,78 M40,78 L30,78 L30,68" />
+    <path
+        android:strokeColor="#4ADE80"
+        android:strokeWidth="3"
+        android:fillColor="#00000000"
+        android:pathData="M42,40 L70,40 L70,68 L42,68 Z" />
+    <path
+        android:fillColor="#4ADE80"
+        android:pathData="M51.3,49.3 m-3.3,0 a3.3,3.3 0 1,1 6.6,0 a3.3,3.3 0 1,1 -6.6,0" />
+</vector>
