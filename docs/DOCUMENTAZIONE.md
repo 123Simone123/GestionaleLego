@@ -23,6 +23,7 @@ Requisiti espressi dall'utente:
 | R10 | *(Agg. 2)* Colonne andata e ritorno per verificare che torni tutto | Esposizioni con checklist per evento (sez. 7.2) |
 | R11 | *(Agg. 2)* Migliorare la grafica | Barra in basso, catalogo a griglia/lista, nuovo tema (sez. 7.3) |
 | R12 | *(Agg. 3)* Esportare l'inventario in Word o PDF con il layout del file INVENTARIO.docx | Esportazione dall'esposizione (sez. 7.4) |
+| R13 | *(Agg. 4)* Esportare l'inventario anche in Excel | Formato Excel `.xlsx` nello stesso dialogo (sez. 7.4) |
 
 ### 1.1 Decisioni prese con l'utente
 
@@ -350,11 +351,11 @@ della scatola ben visibile e a fuoco.
 Stato mostrato nell'elenco delle esposizioni: *Nessun contenitore*, *Preparazione x/y*
 (andata incompleta), *In esposizione*, *N mancanti al ritorno*, *Tutto tornato ✓*.
 
-### 7.4 Esportazione inventario (Word / PDF)
+### 7.4 Esportazione inventario (PDF / Excel / Word)
 
 Dalla scheda di un'esposizione, icona **Condividi** in alto → dialogo "Esporta inventario":
 
-- **Formato**: PDF (pronto da stampare) oppure Word `.docx` (modificabile).
+- **Formato**: PDF (pronto da stampare), Excel `.xlsx` (foglio di calcolo) oppure Word `.docx` (modificabile).
 - **Colonne Andata e Ritorno**: *vuote, da spuntare a mano* (come il modello cartaceo) oppure
   *con le spunte dell'app*: ✓ se tutte le righe del contenitore sono spuntate, altrimenti `x/y`.
 - **Condividi** apre il menu di Android (WhatsApp, email, Drive, stampa…); **Salva** chiede dove
@@ -372,13 +373,22 @@ Layout, ricavato dal file `INVENTARIO.docx` fornito dall'utente:
 | Voce | set: `Nome – Set 76956`; quantità > 1: `10 × alberi`; note tra parentesi |
 | Più inventari | ognuno su una pagina nuova |
 
+**Excel**: stessa struttura in un foglio di calcolo. Riga 1 titolo in grassetto, riga 2
+intestazione grigia (bloccata durante lo scorrimento e ripetuta in stampa), poi **una riga per
+ogni voce**: le celle Scatola, Andata e Ritorno sono unite verticalmente su tutte le righe del
+contenitore e la colonna Contenuto non ha bordi interni, così ogni scatola resta un unico
+riquadro come nel modello. Stampa A4 verticale adattata alla larghezza, margini come il Word.
+Ogni inventario va in un foglio con il nome dell'esposizione (max 31 caratteri, reso univoco).
+
 Implementazione (`export/`): `ReportBuilder` trasforma l'esposizione in un `InventoryReport`
 indipendente dal formato; `DocxWriter` scrive il .docx a mano (è uno zip di XML, nessuna
-libreria); `PdfWriter` disegna il PDF con `android.graphics.pdf.PdfDocument`, spezzando su più
+libreria); `XlsxWriter` scrive allo stesso modo il .xlsx (stringhe in linea, nessun file di
+stringhe condivise); `PdfWriter` disegna il PDF con `android.graphics.pdf.PdfDocument`, spezzando su più
 pagine i contenitori troppo lunghi. I file da condividere passano dalla cartella temporanea
 `cache/exports/` (esposta tramite FileProvider), che conserva solo l'ultimo export.
 
-Verifica: il test JVM `DocxWriterTest` genera un .docx con i dati del modello, che è stato
+Verifica: il test JVM `DocxWriterTest` genera un .docx e un .xlsx (controllati con openpyxl e
+convertiti in immagine con LibreOffice); il .docx con i dati del modello, che è stato
 convertito in immagine e confrontato con l'originale. Il workflow **PDF check** genera il PDF
 su un emulatore Android (test `PdfWriterTest`) e lo stampa nel log in base64 per il controllo
 visivo. Il PDF pesa circa 700 KB perché incorpora i caratteri.
@@ -456,6 +466,7 @@ I dati esistono solo sul telefono: disinstallare l'app li cancella.
 | Data | Versione | Modifica |
 |------|----------|----------|
 | 2026-11-08 | 1.0 | Prima versione: catalogo, scansione multi-oggetto, ricerca manuale, dettaglio, backup |
+| 2026-12-22 | Aggiornamento 4 | Esportazione dell'inventario anche in Excel (.xlsx): una riga per voce, celle della scatola unite, intestazione bloccata e ripetuta in stampa |
 | 2026-11-10 | Aggiornamento 3 | Esportazione dell'inventario di un'esposizione in Word e PDF con il layout del modello cartaceo; colonne andata/ritorno vuote o con le spunte dell'app; condivisione o salvataggio; test automatici di generazione |
 | 2026-11-08 | Aggiornamento 2 | Inventario: contenitori con righe dal catalogo o scritte a mano; esposizioni con checklist andata/ritorno ed evidenza dei mancanti; "Dove si trova" nella scheda oggetto; database v2 con migrazione automatica; nuova grafica (barra in basso, griglia/lista, tema) |
 | 2026-11-08 | Aggiornamento 1 | Rilevamento per sfondo (più minifigure per foto, nessun limite di 5); modalità di riconoscimento Tutto/Set/Minifigure/Pezzi con endpoint dedicati; scelta del metodo di rilevamento; avviso e scelta per gli oggetti già in catalogo (scansione e ricerca); schema Brickognize verificato |
