@@ -12,6 +12,7 @@ import java.io.OutputStream
 
 enum class ExportFormat(val label: String, val extension: String, val mimeType: String) {
     PDF("PDF", "pdf", "application/pdf"),
+    XLSX("Excel", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     DOCX("Word", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 }
 
@@ -22,6 +23,7 @@ object ReportExporter {
         withContext(Dispatchers.IO) {
             when (format) {
                 ExportFormat.PDF -> PdfWriter.write(reports, out)
+                ExportFormat.XLSX -> XlsxWriter.write(reports, out)
                 ExportFormat.DOCX -> DocxWriter.write(reports, out)
             }
         }

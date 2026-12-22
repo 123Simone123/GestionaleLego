@@ -31,7 +31,7 @@ import com.brickarchivio.app.ui.SectionTitle
 import kotlinx.coroutines.launch
 
 /**
- * Esportazione dell'inventario di un'esposizione in Word o PDF (layout del modello
+ * Esportazione dell'inventario di un'esposizione in PDF, Excel o Word (layout del modello
  * INVENTARIO.docx). "Condividi" apre il menu di Android (WhatsApp, email, Drive, stampa…);
  * "Salva" chiede dove salvare il file sul telefono.
  */
@@ -73,7 +73,12 @@ fun ExportDialog(ex: Exhibition, onDismiss: () -> Unit, onResult: (String) -> Un
                 )
                 SectionTitle("Formato")
                 ExportFormat.entries.forEach { f ->
-                    Choice(f.label + if (f == ExportFormat.DOCX) " (.docx, modificabile)" else " (pronto da stampare)", format == f) { format = f }
+                    val hint = when (f) {
+                        ExportFormat.PDF -> " (pronto da stampare)"
+                        ExportFormat.XLSX -> " (.xlsx, foglio di calcolo)"
+                        ExportFormat.DOCX -> " (.docx, modificabile)"
+                    }
+                    Choice(f.label + hint, format == f) { format = f }
                 }
                 SectionTitle("Colonne Andata e Ritorno")
                 CheckMode.entries.forEach { m -> Choice(m.label, mode == m) { mode = m } }

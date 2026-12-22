@@ -73,4 +73,28 @@ class DocxWriterTest {
             assertTrue(doc.contains("10 × alberi"))
         }
     }
+
+    @Test
+    fun writesValidXlsx() {
+        val ex = sample()
+        val reports = listOf(
+            ReportBuilder.fromExhibition(ex, CheckMode.BLANK),
+            ReportBuilder.fromExhibition(ex, CheckMode.FROM_APP)
+        )
+        val file = File("build/sample-inventario.xlsx")
+        file.parentFile?.mkdirs()
+        file.outputStream().use { XlsxWriter.write(reports, it) }
+
+        ZipFile(file).use { zip ->
+            listOf("[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels",
+                "xl/styles.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml")
+                .forEach { assertTrue("manca $it", zip.getEntry(it) != null) }
+            val wb = zip.getInputStream(zip.getEntry("xl/workbook.xml")).readBytes().toString(Charsets.UTF_8)
+            // due fogli con lo stesso nome devono essere resi univoci
+            assertTrue(wb.contains("Allestimento dalle 8 (2)"))
+            val sheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet1.xml")).readBytes().toString(Charsets.UTF_8)
+            assertTrue(sheet.contains("• T-rex Breakout – Set 76956"))
+            assertTrue(sheet.contains("<mergeCell ref=\"A3:A17\"/>")) // "Kit" su 15 righe
+        }
+    }
 }
