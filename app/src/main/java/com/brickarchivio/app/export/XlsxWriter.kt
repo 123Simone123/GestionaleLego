@@ -33,6 +33,10 @@ object XlsxWriter {
     private const val S_CONTENT = 4
     private const val S_CHECK = 5
     private const val S_HEADER_CENTER = 6
+    // voci del contenuto senza bordo orizzontale interno: la scatola appare come un unico riquadro
+    private const val S_CONTENT_FIRST = 7
+    private const val S_CONTENT_MIDDLE = 8
+    private const val S_CONTENT_LAST = 9
 
     fun write(reports: List<InventoryReport>, out: OutputStream) {
         val names = sheetNames(reports)
@@ -78,7 +82,12 @@ object XlsxWriter {
                 val boxLines = if (i == 0) ceil(wrappedLines(box.name, COL_WIDTHS[0]).toDouble() / lines.size).toInt() else 1
                 val height = max(contentLines, boxLines) * LINE_HEIGHT_PT
                 val cells = cell("A$rowNo", if (i == 0) box.name else "", S_BOX) +
-                    cell("B$rowNo", content, S_CONTENT) +
+                    cell("B$rowNo", content, when {
+                        lines.size == 1 -> S_CONTENT
+                        i == 0 -> S_CONTENT_FIRST
+                        i == lines.size - 1 -> S_CONTENT_LAST
+                        else -> S_CONTENT_MIDDLE
+                    }) +
                     cell("C$rowNo", if (i == 0) box.outbound else "", S_CHECK) +
                     cell("D$rowNo", if (i == 0) box.returned else "", S_CHECK)
                 rows.append(row(rowNo, height, cells))
@@ -220,7 +229,7 @@ object XlsxWriter {
 
     /**
      * Stili: 0 normale, 1 titolo, 2 intestazione, 3 scatola, 4 contenuto, 5 andata/ritorno,
-     * 6 intestazione centrata.
+     * 6 intestazione centrata, 7-9 voce prima/intermedia/ultima di una scatola.
      * Il riempimento 1 (gray125) è obbligatorio per Excel anche se non usato.
      */
     private val STYLES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -235,12 +244,15 @@ object XlsxWriter {
 <fill><patternFill patternType="gray125"/></fill>
 <fill><patternFill patternType="solid"><fgColor rgb="FF${ReportLayout.HEADER_FILL}"/><bgColor indexed="64"/></patternFill></fill>
 </fills>
-<borders count="2">
+<borders count="5">
 <border><left/><right/><top/><bottom/><diagonal/></border>
 <border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border>
+<border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom/><diagonal/></border>
+<border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top/><bottom/><diagonal/></border>
+<border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top/><bottom style="thin"><color auto="1"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="7">
+<cellXfs count="10">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment vertical="center"/></xf>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
@@ -248,6 +260,9 @@ object XlsxWriter {
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="3" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="4" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>"""
