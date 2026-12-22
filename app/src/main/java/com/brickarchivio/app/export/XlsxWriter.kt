@@ -140,7 +140,9 @@ object XlsxWriter {
     internal fun sheetNames(reports: List<InventoryReport>): List<String> {
         val used = mutableSetOf<String>()
         return reports.mapIndexed { i, r ->
-            val base = r.title.removePrefix("INVENTARIO").trim(' ', '–', '-')
+            // nome dell'esposizione (dopo " – "); se manca, la data
+            val base = (r.title.substringAfter(" – ", "").ifBlank { r.title.removePrefix("INVENTARIO") })
+                .trim(' ', '–', '-')
                 .replace(Regex("[\\[\\]:*?/\\\\']"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
