@@ -441,39 +441,63 @@ static void vSL(uint32_t now) {
   }
 }
 
-static float eq[6];
+// Copertina x 0..25, y 3..28 | 2 px vuoti | testo x 28..63 (36 px):
+// titolo y 4..10, artista y 14..18, avanzamento x 28..53 y 27..28, barrette x 56..63 y 23..28.
+static const int SP_CY = 3, SP_TX = 28;
+
+// testo che non entra: fermo 2 s, scorre fino in fondo, fermo 2 s, ricomincia
+static void marqueeHold(int x0, int x1, int y, const char* s, uint16_t c, bool big, uint32_t t, int speed) {
+  int over = (int)strlen(s) * (big ? 6 : 4) - 1 - (x1 - x0 + 1);
+  int off = 0;
+  if (over > 0) {
+    uint32_t travel = (uint32_t)over * 1000 / speed;
+    uint32_t p = t % (travel + 4000);
+    off = p < 2000 ? 0 : p < 2000 + travel ? (int)((p - 2000) * speed / 1000) : over;
+  }
+  cv.clip(x0, 0, x1, MH - 1);
+  big ? txtB(x0 - off, y, s, c) : txtS(x0 - off, y, s, c);
+  cv.noClip();
+}
+
+// senza copertina: un vinile, stesse dimensioni
+static void drawVinyl(int x0, int y0) {
+  for (int y = 0; y < COVER; y++)
+    for (int x = 0; x < COVER; x++) {
+      int dx = 2 * x - (COVER - 1), dy = 2 * y - (COVER - 1);  // distanze doppie: centro tra i pixel
+      int d = dx * dx + dy * dy;
+      if (d > 25 * 25) continue;
+      uint16_t c = d <= 2 ? 0 : d < 9 * 9 ? rgb(24, 130, 70) : (d > 13 * 13 && d < 15 * 15) || (d > 19 * 19 && d < 21 * 21) ? rgb(74, 74, 92) : rgb(40, 40, 52);
+      cv.drawPixel(x0 + x, y0 + y, c);
+    }
+}
+
 static void vSpotify(uint32_t now) {
-  SpotifyNow* s = (SpotifyNow*)malloc(sizeof(SpotifyNow));
-  if (!s) return;
-  { Lock l; memcpy(s, &D.sp, sizeof(SpotifyNow)); }
-  if (!s->configured) { txtSC(6, "SPOTIFY", C_GREEN); txtSC(16, "COLLEGA", C_GREY); txtSC(23, "DALL'APP", C_GREY); free(s); return; }
-  if (!s->active) { txtSC(8, "SPOTIFY", C_GREEN); txtSC(18, "NOT PLAYING", C_GREY); free(s); return; }
-  uint16_t accent = s->hasCover ? s->cover[16 * 32 + 16] : C_PINK;
-  if (r565(accent) + g565(accent) + b565(accent) < 200) accent = C_PINK;
-  marquee(34, 63, 1, utf8ToCp437(s->title), C_WHITE, true, now, 16);
-  marquee(34, 63, 10, fold(s->artist), accent, false, now, 12);
-  // equalizzatore
-  for (int i = 0; i < 6; i++) {
-    float target = s->playing ? (2 + (sinf(now / (90.0f + i * 23) + i * 1.7f) * 0.5f + 0.5f) * 10 * (0.6f + (random(40) / 100.0f))) : 1;
-    eq[i] = eq[i] * 0.7f + target * 0.3f;
-    int h = constrain((int)eq[i], 1, 12);
-    cv.fillRect(35 + i * 5, 28 - h, 3, h, i % 2 ? accent : C_WHITE);
+  static SpotifyNow s;  // istantanea del core 1
+  { Lock l; s = D.sp; }
+  if (!s.configured) { txtSC(6, "SPOTIFY", C_GREEN); txtSC(16, "COLLEGA", C_GREY); txtSC(23, "DALL'APP", C_GREY); return; }
+  if (!s.active) { txtSC(8, "SPOTIFY", C_GREEN); txtSC(18, "NOT PLAYING", C_GREY); return; }
+
+  // lo scorrimento riparte da capo a ogni brano
+  static char shown[sizeof(s.ledTitle)] = "";
+  static uint32_t textAt = 0;
+  if (strcmp(shown, s.ledTitle)) { strlcpy(shown, s.ledTitle, sizeof(shown)); textAt = now; }
+
+  const uint16_t TITLE = rgb(205, 205, 215);
+  if (s.hasCover) cv.drawRGBBitmap(0, SP_CY, s.cover, COVER, COVER);
+  else drawVinyl(0, SP_CY);
+  marqueeHold(SP_TX, 63, 4, s.ledTitle, TITLE, true, now - textAt, 14);
+  marqueeHold(SP_TX, 63, 14, s.ledArtist, dim565(TITLE, 166), false, now - textAt, 10);
+
+  if (s.dur > 0) {
+    int32_t since = (int32_t)(now - s.at);  // può essere appena negativo: s.at lo scrive l'altro core
+    uint32_t prog = min(s.prog + (s.playing && since > 0 ? since : 0), s.dur);
+    cv.fillRect(SP_TX, 27, 26, 2, rgb(34, 34, 42));
+    cv.fillRect(SP_TX, 27, (int)((uint64_t)prog * 26 / s.dur), 2, rgb(24, 170, 80));
   }
-  uint32_t prog = s->prog + (s->playing ? millis() - s->at : 0);
-  if (s->dur) {
-    int w = constrain((int)((uint64_t)prog * 30 / s->dur), 0, 30);
-    cv.drawFastHLine(34, 31, 30, C_DGREY);
-    cv.drawFastHLine(34, 31, w, C_GREEN);
+  for (int i = 0; i < 3; i++) {
+    int h = s.playing ? 2 + (int)((sinf(now / (170.0f + i * 45) + i * 2.1f) * 0.5f + 0.5f) * 4.99f) : 1;
+    cv.fillRect(56 + i * 3, 29 - h, 2, h, rgb(24, 170, 80));
   }
-  // copertina disegnata per ultima (copre il testo che scorre)
-  cv.fillRect(0, 0, 33, 32, 0);
-  if (s->hasCover) cv.drawRGBBitmap(0, 0, s->cover, 32, 32);
-  else {
-    cv.fillRect(0, 0, 32, 32, rgb(20, 80, 40));
-    cv.fillCircle(12, 22, 4, C_GREEN); cv.drawFastVLine(15, 6, 16, C_GREEN); cv.drawLine(15, 6, 22, 9, C_GREEN);
-  }
-  if (!s->playing) { cv.fillRect(12, 10, 3, 12, C_WHITE); cv.fillRect(18, 10, 3, 12, C_WHITE); }
-  free(s);
 }
 
 // ---- countdown

@@ -147,13 +147,15 @@ struct Metar {
 struct FidsRow { char time[6]; char fl[9]; char dest[20]; char st[14]; };
 struct SlRow { char line[6]; char dest[28]; char disp[10]; char mode[8]; uint32_t col; };
 struct Weather { bool ok = false; float t = 0, f = 0, wind = 0; int code = 0; char rise[6] = "", set[6] = ""; };
+static const int COVER = 26;  // lato in px della copertina Spotify
 struct SpotifyNow {
   bool configured = false, active = false, playing = false;
   char title[64] = "", artist[48] = "";
   uint32_t prog = 0, dur = 0, at = 0;
   char img[180] = "";
+  char ledTitle[64] = "", ledArtist[48] = "";  // testi già ripuliti per il pannello
   bool hasCover = false;
-  uint16_t cover[32 * 32];
+  uint16_t cover[COVER * COVER] = {0};
 };
 struct WatchState {
   bool on = false, found = false, everFound = false;
@@ -222,6 +224,10 @@ bool hasActiveFlight();               // una scheda volo è in corso
 int getActiveFlightDurationSec();     // durata totale della scheda in corso, 0 se non ce n'è
 void onFlightDismissed();             // chiude la scheda e rilascia lo schermo (si può richiamare più volte)
 bool activeFlightSnapshot(Flight& out);  // copia aggiornata del volo in scheda
+
+// spotify.cpp
+void sanitizeText(const char* in, char* out, size_t n, bool cp437, const char* fallback);
+void utf8Copy(char* out, const char* in, size_t n);
 
 // net.cpp
 void netBegin();

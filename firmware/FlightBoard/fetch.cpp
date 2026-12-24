@@ -527,15 +527,51 @@ static String spToken;
 static uint32_t spTokenUntil = 0;
 static uint8_t* jpgBuf = nullptr;
 static JPEGDEC jpeg;
-static uint16_t coverTmp[32 * 32];
+static const size_t JPG_MAX = 60000;  // oltre questa misura la copertina non si scarica
+
+// Riduzione a COVER x COVER con la media dei pixel, ritagliata al quadrato centrale
+struct CoverAcc { uint32_t r[COVER * COVER], g[COVER * COVER], b[COVER * COVER]; uint16_t n[COVER * COVER]; };
+static CoverAcc* acc = nullptr;
+static int accX0 = 0, accY0 = 0, accSide = 1;
 
 static int jpegDraw(JPEGDRAW* p) {
   for (int y = 0; y < p->iHeight; y++)
     for (int x = 0; x < p->iWidth; x++) {
-      int X = p->x + x, Y = p->y + y;
-      if (X < 32 && Y < 32) coverTmp[Y * 32 + X] = p->pPixels[y * p->iWidth + x];
+      int X = p->x + x - accX0, Y = p->y + y - accY0;
+      if (X < 0 || Y < 0 || X >= accSide || Y >= accSide) continue;
+      int i = (Y * COVER / accSide) * COVER + X * COVER / accSide;
+      uint16_t c = p->pPixels[y * p->iWidth + x];
+      acc->r[i] += r565(c); acc->g[i] += g565(c); acc->b[i] += b565(c); acc->n[i]++;
     }
   return 1;
+}
+
+// JPEG in jpgBuf -> out. false se non è un JPEG leggibile o se l'immagine è di fatto nera.
+static bool decodeCover(size_t len, uint16_t* out) {
+  if (len < 4 || jpgBuf[0] != 0xFF || jpgBuf[1] != 0xD8) return false;
+  if (!acc) acc = (CoverAcc*)heap_caps_malloc(sizeof(CoverAcc), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!acc || !jpeg.openRAM(jpgBuf, len, jpegDraw)) return false;
+  jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
+  int w = jpeg.getWidth(), h = jpeg.getHeight(), side = min(w, h);
+  int div = side >= 512 || jpeg.getJPEGType() == JPEG_MODE_PROGRESSIVE ? 8 : side >= 256 ? 4 : side >= 128 ? 2 : 1;
+  accSide = side / div;
+  bool ok = accSide >= COVER;
+  if (ok) {
+    accX0 = (w / div - accSide) / 2; accY0 = (h / div - accSide) / 2;
+    memset(acc, 0, sizeof(CoverAcc));
+    ok = jpeg.decode(0, 0, div == 8 ? JPEG_SCALE_EIGHTH : div == 4 ? JPEG_SCALE_QUARTER : div == 2 ? JPEG_SCALE_HALF : 0);
+  }
+  jpeg.close();
+  if (!ok) return false;
+  int top = 0;
+  for (int i = 0; i < COVER * COVER; i++) {
+    if (!acc->n[i]) return false;  // immagine incompleta
+    // bianchi smorzati (220/255) per non impastare il diffusore
+    int r = acc->r[i] / acc->n[i] * 220 / 255, g = acc->g[i] / acc->n[i] * 220 / 255, b = acc->b[i] / acc->n[i] * 220 / 255;
+    top = max(top, max(r, max(g, b)));
+    out[i] = rgb(r, g, b);
+  }
+  return top >= 40;
 }
 
 static bool spRefreshToken(Config& c) {
@@ -556,40 +592,48 @@ static bool spRefreshToken(Config& c) {
   return spToken.length() > 0;
 }
 
-static void downloadCover(const String& url) {
-  if (!jpgBuf) jpgBuf = (uint8_t*)heap_caps_malloc(60000, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!jpgBuf) jpgBuf = (uint8_t*)malloc(30000);
-  if (!jpgBuf) return;
-  size_t cap = heap_caps_get_allocated_size(jpgBuf);
+static bool downloadCover(const char* url, uint16_t* out) {
+  if (!jpgBuf) jpgBuf = (uint8_t*)heap_caps_malloc(JPG_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!jpgBuf) return false;
   WiFiClientSecure cli;
   cli.setInsecure();
   HTTPClient http;
+  http.useHTTP10(true);  // niente risposta a blocchi
   http.setTimeout(8000);
-  if (!http.begin(cli, url)) return;
+  http.setConnectTimeout(6000);
+  if (!http.begin(cli, url)) return false;
   int code = http.GET();
-  if (code != 200) { http.end(); return; }
   int len = http.getSize();
+  if (code != 200 || len > (int)JPG_MAX) { http.end(); return false; }
   auto* s = http.getStreamPtr();
   size_t got = 0;
   uint32_t t0 = millis();
-  while (http.connected() && (len < 0 || (int)got < len) && got < cap && millis() - t0 < 8000) {
+  while (s && got < JPG_MAX && (len < 0 || (int)got < len) && millis() - t0 < 8000) {
     int a = s->available();
-    if (a > 0) got += s->readBytes(jpgBuf + got, min((size_t)a, cap - got));
+    if (a > 0) {
+      size_t want = min((size_t)a, JPG_MAX - got);
+      if (len >= 0) want = min(want, (size_t)len - got);
+      got += s->readBytes(jpgBuf + got, want);
+      if (got >= 2 && (jpgBuf[0] != 0xFF || jpgBuf[1] != 0xD8)) break;  // non è un JPEG: inutile continuare
+    } else if (!http.connected()) break;
     else delay(2);
   }
   http.end();
-  memset(coverTmp, 0, sizeof(coverTmp));
-  if (jpeg.openRAM(jpgBuf, got, jpegDraw)) {
-    jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
-    int w = jpeg.getWidth();
-    int opt = w >= 256 ? JPEG_SCALE_EIGHTH : w >= 128 ? JPEG_SCALE_QUARTER : w >= 64 ? JPEG_SCALE_HALF : 0;
-    jpeg.decode(0, 0, opt);
-    jpeg.close();
-    Lock l;
-    memcpy(D.sp.cover, coverTmp, sizeof(coverTmp));
-    D.sp.hasCover = true;
-    strlcpy(D.sp.img, url.c_str(), sizeof(D.sp.img));
+  if (len >= 0 && (int)got < len) return false;  // scaricata a metà
+  return decodeCover(got, out);
+}
+
+// l'indirizzo dell'immagine più piccola dell'elenco
+static const char* smallestImage(JsonVariantConst imgs) {
+  const char* best = "";
+  int bestW = 0;
+  for (JsonVariantConst im : imgs.as<JsonArrayConst>()) {
+    const char* u = im["url"] | "";
+    int w = im["width"] | 0;
+    if (!u[0]) continue;
+    if (!best[0] || w <= 0 || w <= bestW || bestW <= 0) { best = u; bestW = w; }  // senza misure vale l'ultima
   }
+  return best;
 }
 
 static void fetchSpotify(Config& c, uint32_t flags) {
@@ -608,46 +652,63 @@ static void fetchSpotify(Config& c, uint32_t flags) {
   if (flags & (RQ_SP_PLAY | RQ_SP_PAUSE | RQ_SP_NEXT | RQ_SP_PREV)) delay(400);
 
   JsonDocument filter;
-  filter["is_playing"] = true; filter["progress_ms"] = true;
-  filter["item"]["name"] = true; filter["item"]["duration_ms"] = true;
-  filter["item"]["artists"][0]["name"] = true;
-  filter["item"]["album"]["images"][0]["url"] = true;
-  filter["item"]["album"]["images"][0]["width"] = true;
-  filter["item"]["show"]["name"] = true;
-  filter["item"]["images"][0]["url"] = true;
-  JsonDocument doc(&spiAlloc);
-  int code = getJson(base + "/currently-playing?additional_types=episode", doc, &filter, "Authorization", "Bearer " + spToken);
-  if (code == 401) { spToken = ""; return; }
-  if (code == 204 || code == 200) {
-    SpotifyNow s;
-    { Lock l; s.hasCover = D.sp.hasCover; strlcpy(s.img, D.sp.img, sizeof(s.img)); }
-    s.configured = true;
-    if (code == 200 && !doc["item"].isNull()) {
-      s.active = true;
-      s.playing = doc["is_playing"] | false;
-      s.prog = doc["progress_ms"] | 0;
-      s.dur = doc["item"]["duration_ms"] | 0;
-      s.at = millis();
-      strlcpy(s.title, doc["item"]["name"] | "", sizeof(s.title));
-      String art = doc["item"]["artists"][0]["name"] | (doc["item"]["show"]["name"] | "");
-      strlcpy(s.artist, art.c_str(), sizeof(s.artist));
-      // immagine più piccola (l'ultima dell'elenco)
-      JsonArrayConst imgs = doc["item"]["album"]["images"].isNull() ? doc["item"]["images"].as<JsonArrayConst>()
-                                                                      : doc["item"]["album"]["images"].as<JsonArrayConst>();
-      String url = imgs.size() ? (imgs[imgs.size() - 1]["url"] | "") : "";
-      if (url.length() && url != s.img) {
-        { Lock l; D.sp.active = s.active; }
-        downloadCover(url);
-        Lock l;
-        s.hasCover = D.sp.hasCover;
-        strlcpy(s.img, D.sp.img, sizeof(s.img));
-      }
-    }
-    Lock l;
-    s.hasCover = s.hasCover && D.sp.hasCover;
-    memcpy(s.cover, D.sp.cover, sizeof(s.cover));
-    D.sp = s;
+  filter["is_playing"] = true; filter["progress_ms"] = true; filter["currently_playing_type"] = true;
+  JsonObject fi = filter["item"].to<JsonObject>();
+  fi["name"] = true; fi["duration_ms"] = true;
+  fi["artists"][0]["name"] = true;
+  for (JsonObject im : {fi["album"]["images"][0].to<JsonObject>(), fi["images"][0].to<JsonObject>(), fi["show"]["images"][0].to<JsonObject>()}) {
+    im["url"] = true; im["width"] = true;
   }
+  fi["show"]["name"] = true;
+  JsonDocument doc(&spiAlloc);
+  int code = getJson(base + "?additional_types=track,episode", doc, &filter, "Authorization", "Bearer " + spToken);
+  if (code == 401) { spToken = ""; return; }
+  if (code != 204 && code != 200) return;
+
+  // Ogni campo ha un valore di riserva: item può mancare (pubblicità, sessione privata)
+  JsonObjectConst item = doc["item"].as<JsonObjectConst>();
+  String type = doc["currently_playing_type"] | "";
+  bool ad = code == 200 && type == "ad";
+  bool episode = type == "episode" || (type != "track" && !item["show"].isNull());
+  bool active = ad || (code == 200 && type != "unknown" && !item.isNull());
+  const char* title = ad ? "Spotify" : item["name"] | "";
+  const char* artist = ad ? "Ad" : episode ? item["show"]["name"] | "" : item["artists"][0]["name"] | "";
+  const char* url = "";
+  if (active && !ad) {
+    url = smallestImage(episode ? item["images"] : item["album"]["images"]);
+    if (episode && !url[0]) url = smallestImage(item["show"]["images"]);
+  }
+  int prog = doc["progress_ms"] | 0, dur = ad ? 0 : item["duration_ms"] | 0;
+
+  static String coverUrl, failedUrl;  // copertina in D.sp.cover / ultima non riuscita
+  static uint32_t failedAt = 0;
+  bool want = url[0] && coverUrl != url;
+  bool wait = want && failedUrl == url && millis() - failedAt < 60000;  // riprova dopo un minuto
+  {
+    Lock l;
+    SpotifyNow& s = D.sp;
+    s.active = active;
+    s.playing = active && (doc["is_playing"] | false);
+    s.at = millis();
+    if (active) {
+      s.prog = max(prog, 0); s.dur = max(dur, 0);
+      utf8Copy(s.title, title, sizeof(s.title));
+      utf8Copy(s.artist, artist, sizeof(s.artist));
+      sanitizeText(title, s.ledTitle, sizeof(s.ledTitle), true, episode ? "Audio" : "Track");
+      sanitizeText(artist, s.ledArtist, sizeof(s.ledArtist), false, episode ? "Podcast" : "Audio");
+      for (char* p = s.ledArtist; *p; p++) *p = toupper(*p);
+      strlcpy(s.img, strlen(url) < sizeof(s.img) ? url : "", sizeof(s.img));
+      // durante il download resta la copertina precedente; senza immagine subito il vinile
+      if (!url[0] || wait) { s.hasCover = false; coverUrl = ""; }
+    }
+  }
+  if (!want || wait) return;
+  static uint16_t fresh[COVER * COVER];
+  bool ok = downloadCover(url, fresh);
+  Lock l;
+  if (ok) { memcpy(D.sp.cover, fresh, sizeof(fresh)); coverUrl = url; failedUrl = ""; }
+  else { coverUrl = ""; failedUrl = url; failedAt = millis(); }
+  D.sp.hasCover = ok;
 }
 
 static void sendNtfy() {
