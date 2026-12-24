@@ -188,18 +188,45 @@ static bool viewUsable(const String& v) {
   return true;
 }
 
+static bool isGame(const String& v) { return v == "snake" || v == "flappy"; }
+static String beforeGame = "";      // dove tornare a fine partita
+static bool beforeGamePin = false;
+
 void setView(const String& v, bool pin) {
+  if (isGame(v) && !isGame(ui.view)) { beforeGame = ui.view; beforeGamePin = ui.pinned; }
   onFlightDismissed();
   ui.view = v;
   ui.viewSince = millis();
   ui.pinned = pin;
   ui.msgOn = false;
   ui.interruptView = "";
-  if (v == "snake" || v == "flappy") { if (ui.game != v) gameStart(v); }
-  else ui.game = "";
+  if (isGame(v)) { if (ui.game != v) gameStart(v); }
+  else gameReset();
+}
+
+bool isArcadeActive() { return ui.game.length() > 0; }
+
+void exitArcade() {
+  if (!isArcadeActive() && !isGame(ui.view)) return;
+  String v = beforeGame;
+  if (!v.length() || isGame(v) || !viewUsable(v)) {
+    std::vector<String> vs;
+    viewsList(vs);
+    v = vs[0];
+    for (auto& x : vs) if (!isGame(x) && viewUsable(x)) { v = x; break; }
+    if (isGame(v)) v = "clock";
+    beforeGamePin = false;
+  }
+  setView(v, beforeGamePin);
+}
+
+// Nessuna partita resta ferma sullo schermo; sotto un messaggio si aspetta che finisca
+static void arcadeTick(uint32_t now) {
+  if (isArcadeActive() && !ui.msgOn && now - gameLastInputMs() >= (uint32_t)cfg.arcadeIdleTimeoutSec * 1000UL) exitArcade();
 }
 
 static void stepView(int dir) {
+  if (isArcadeActive()) { exitArcade(); return; }
   std::vector<String> vs;
   viewsList(vs);
   int i = -1;
@@ -281,6 +308,7 @@ void handleCmd(JsonObjectConst c) {
     setView("pixel", true);
   }
   else if (cmd == "game") setView(c["name"] | "snake", true);
+  else if (cmd == "gameexit") exitArcade();
   else if (cmd == "key") gameKey(c["k"] | "a");
   else if (cmd == "timer") {
     ui.timerOn = true; ui.timerStart = now; ui.timerTotal = (uint32_t)(c["sec"] | 1500) * 1000UL;
@@ -580,6 +608,7 @@ void loop() {
   if (now - tLed > 500) { tLed = now; updateLed(); }
   autoCycle(now);
   updateBrightness(now);
+  arcadeTick(millis());
   flightTick(millis());  // non `now`: cooldown e coda possono partire a giro già iniziato
   spotifyStep(millis());
 

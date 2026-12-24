@@ -96,6 +96,7 @@ struct Config {
   int flightCooldownSec = 240;  // pausa dopo la chiusura di una scheda, secondi (0..900)
   int flightDedupeSec = 1200;   // lo stesso aereo non riapre una scheda, secondi (60..7200)
   bool autoCycle = true;
+  int arcadeIdleTimeoutSec = 45;  // gioco senza input (anche dopo Game Over): si chiude dopo questi secondi (15..180)
   int spotifyPauseGraceSec = 120;  // Spotify in pausa resta a schermo per questi secondi (30..300, 0 = esce subito)
   String schedule = "[]";    // [{"d":"12345","s":"07:00","e":"08:30","v":"sl,clock"}], v: elenco viste | night | off
   String countdowns = "[]";  // [{"n":"LEFT SEAT","t":1767225600,"i":"plane"}]
@@ -245,6 +246,12 @@ void onSpotifyInterrupted();   // un volo o un messaggio ha coperto la vista
 void onSpotifyResumed();       // la vista è tornata visibile
 uint32_t spotifyResumeCount();
 const char* spotifyStateName();  // per lo stato JSON
+
+// Giochi (fx.cpp e FlightBoard.ino), solo dal loop (core 1)
+bool isArcadeActive();
+void exitArcade();          // chiude la partita e torna alla vista di prima
+void gameReset();           // azzera la sessione, senza cambiare vista
+uint32_t gameLastInputMs();
 
 // net.cpp
 void netBegin();

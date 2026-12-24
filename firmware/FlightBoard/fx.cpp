@@ -241,6 +241,7 @@ static float by = 16, bvy = 0;
 struct Pipe { float x; int gap; bool scored; };
 static Pipe pipes[3];
 static uint32_t gameT = 0;
+static uint32_t lastInputMs = 0;
 
 static void placeFood() {
   for (int k = 0; k < 50; k++) {
@@ -256,6 +257,7 @@ void gameStart(const String& name) {
   ui.score = 0;
   ui.over = false;
   gameT = 0;
+  lastInputMs = millis();
   if (name == "snake") {
     snake.clear();
     for (int i = 0; i < 4; i++) snake.push_back({10 - i, 8});
@@ -267,7 +269,18 @@ void gameStart(const String& name) {
   }
 }
 
+void gameReset() {
+  ui.game = "";
+  ui.score = 0;
+  ui.over = false;
+  gameT = 0;
+  snake.clear();
+}
+uint32_t gameLastInputMs() { return lastInputMs; }
+
 void gameKey(const String& k) {
+  if (!ui.game.length()) return;
+  if (k == "a" || k == "up" || k == "down" || k == "left" || k == "right") lastInputMs = millis();
   if (ui.over && (k == "a" || k == "up")) { gameStart(ui.game); return; }
   if (ui.game == "snake") {
     if (k == "up" && sdy == 0) { ndx = 0; ndy = -1; }
