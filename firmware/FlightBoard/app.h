@@ -83,6 +83,10 @@ struct Config {
   bool autoDim = true;
   int nightLux = 3;
   String nightMode = "red";  // red | off | none
+  bool nightEnabled = true;             // notte anche a orario, oltre che con sensore e programmazione
+  String nightStart = "23:30", nightEnd = "07:30";  // ora locale; può scavalcare la mezzanotte
+  int nightBrightness = 15;             // percento, stessa scala di bri (10..40): sotto 10 i toni medi spariscono
+  bool nightSuppressFlights = true;     // di notte niente schede volo automatiche
   bool autoRotate = true, rotate180 = false, tap = true;
   String metarIds = "ESSA,ESSB";
   String fidsAirport = "ARN";
@@ -113,6 +117,7 @@ struct Config {
 extern Config cfg;
 void cfgLoad();
 void cfgSave();
+int parseHHMM(const String& s);  // minuti dalla mezzanotte, -1 se non è un orario
 void cfgToJson(JsonObject o, bool secrets);
 bool cfgFromJson(JsonObjectConst o);  // true se servono nuovi dati
 void wifiCredsSave(const String& ssid, const String& pass);
@@ -212,6 +217,7 @@ struct UiState {
   char focusHex[8] = "";  // volo scelto dall'app o da un alert
   uint32_t focusUntil = 0;
   uint32_t wakeUntil = 0;
+  bool manualOn = false; uint32_t manualAt = 0;  // ultima azione esplicita dell'utente
   float lux = -1;
   int effBri = 85;
   bool apMode = false;
@@ -246,6 +252,10 @@ void onSpotifyInterrupted();   // un volo o un messaggio ha coperto la vista
 void onSpotifyResumed();       // la vista è tornata visibile
 uint32_t spotifyResumeCount();
 const char* spotifyStateName();  // per lo stato JSON
+
+// Notte e luminosità (FlightBoard.ino), solo dal loop (core 1)
+bool isNightModeActive();         // fascia oraria, sensore, programmazione o comando
+int getEffectiveMaxBrightness();  // tetto attuale in percento
 
 // Giochi (fx.cpp e FlightBoard.ino), solo dal loop (core 1)
 bool isArcadeActive();

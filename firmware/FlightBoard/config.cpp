@@ -11,7 +11,8 @@ void cfgToJson(JsonObject o, bool secrets) {
   o["radiusKm"] = cfg.radiusKm; o["altMin"] = cfg.altMin; o["altMax"] = cfg.altMax;
   o["priority"] = cfg.priority; o["favAirlines"] = cfg.favAirlines; o["favFlights"] = cfg.favFlights;
   o["rareTypes"] = cfg.rareTypes; o["bri"] = cfg.bri; o["autoDim"] = cfg.autoDim; o["nightLux"] = cfg.nightLux;
-  o["nightMode"] = cfg.nightMode; o["autoRotate"] = cfg.autoRotate; o["rotate180"] = cfg.rotate180; o["tap"] = cfg.tap;
+  o["nightMode"] = cfg.nightMode; o["nightEnabled"] = cfg.nightEnabled; o["nightStart"] = cfg.nightStart; o["nightEnd"] = cfg.nightEnd;
+  o["nightBrightness"] = cfg.nightBrightness; o["nightSuppressFlights"] = cfg.nightSuppressFlights; o["autoRotate"] = cfg.autoRotate; o["rotate180"] = cfg.rotate180; o["tap"] = cfg.tap;
   o["metarIds"] = cfg.metarIds; o["fidsAirport"] = cfg.fidsAirport;
   o["slSiteId"] = cfg.slSiteId; o["slSiteName"] = cfg.slSiteName; o["spClientId"] = cfg.spClientId;
   o["tz"] = cfg.tz; o["views"] = cfg.views; o["dwell"] = cfg.dwell; o["flightCardSec"] = cfg.flightCardSec; o["flightCooldownSec"] = cfg.flightCooldownSec; o["flightDedupeSec"] = cfg.flightDedupeSec; o["arcadeIdleTimeoutSec"] = cfg.arcadeIdleTimeoutSec; o["spotifyPauseGraceSec"] = cfg.spotifyPauseGraceSec; o["autoCycle"] = cfg.autoCycle;
@@ -53,6 +54,18 @@ static bool setArr(JsonObjectConst o, const char* k, String& dst) {
   return true;
 }
 
+int parseHHMM(const String& s) {
+  int c = s.indexOf(':');
+  if (c < 1 || c > 2 || (int)s.length() != c + 3) return -1;
+  for (int i = 0; i < (int)s.length(); i++) if (i != c && !isdigit(s[i])) return -1;
+  int h = s.substring(0, c).toInt(), m = s.substring(c + 1).toInt();
+  return h < 24 && m < 60 ? h * 60 + m : -1;
+}
+static void setTime(JsonObjectConst o, const char* k, String& dst) {
+  String v = o[k] | "";
+  if (parseHHMM(v) >= 0) dst = v;  // un orario non valido non sostituisce quello buono
+}
+
 bool cfgFromJson(JsonObjectConst o) {
   bool data = false;
   setIf(o, "name", cfg.name);
@@ -62,6 +75,8 @@ bool cfgFromJson(JsonObjectConst o) {
   setIf(o, "priority", cfg.priority); setIf(o, "favAirlines", cfg.favAirlines); setIf(o, "favFlights", cfg.favFlights);
   setIf(o, "rareTypes", cfg.rareTypes);
   setIf(o, "bri", cfg.bri); setIf(o, "autoDim", cfg.autoDim); setIf(o, "nightLux", cfg.nightLux);
+  setIf(o, "nightEnabled", cfg.nightEnabled); setTime(o, "nightStart", cfg.nightStart); setTime(o, "nightEnd", cfg.nightEnd);
+  setIf(o, "nightBrightness", cfg.nightBrightness); setIf(o, "nightSuppressFlights", cfg.nightSuppressFlights);
   setIf(o, "nightMode", cfg.nightMode); setIf(o, "autoRotate", cfg.autoRotate); setIf(o, "rotate180", cfg.rotate180);
   setIf(o, "tap", cfg.tap);
   data |= setIf(o, "metarIds", cfg.metarIds); data |= setIf(o, "fidsAirport", cfg.fidsAirport);
@@ -79,6 +94,7 @@ bool cfgFromJson(JsonObjectConst o) {
   if (mq) mqttCfgDirty = true;
   setArr(o, "schedule", cfg.schedule); setArr(o, "countdowns", cfg.countdowns); setArr(o, "msgs", cfg.msgs);
   cfg.bri = constrain(cfg.bri, 1, 100);
+  cfg.nightBrightness = constrain(cfg.nightBrightness, 10, 40);
   cfg.dwell = constrain(cfg.dwell, 4, 600);
   cfg.flightCardSec = constrain(cfg.flightCardSec, 15, 300);
   cfg.spotifyPauseGraceSec = cfg.spotifyPauseGraceSec <= 0 ? 0 : constrain(cfg.spotifyPauseGraceSec, 30, 300);

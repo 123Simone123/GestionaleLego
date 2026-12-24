@@ -78,12 +78,11 @@ static void startFlightCard(const Flight& f) {
   ui.focusUntil = until;
   ui.interruptView = "radar";
   ui.interruptUntil = until;
-  ui.wakeUntil = until;
   markSeen(f, now);
 }
 
 // di notte o a schermo spento nessuna scheda
-static bool flightsSuppressed() { return !ui.power || ui.nightActive || ui.schedMode == "off"; }
+static bool flightsSuppressed() { return !ui.power || (isNightModeActive() && cfg.nightSuppressFlights); }
 
 // schermo occupato; il blocco (pin) ferma solo le schede automatiche
 static bool screenBusy(uint8_t pri) { return ui.msgOn || ui.game.length() || (ui.pinned && pri < FP_WATCH); }
@@ -218,6 +217,7 @@ void exitArcade() {
     beforeGamePin = false;
   }
   setView(v, beforeGamePin);
+  ui.manualOn = false;  // di notte si torna subito alla luce notturna
 }
 
 // Nessuna partita resta ferma sullo schermo; sotto un messaggio si aspetta che finisca
@@ -240,6 +240,14 @@ static void stepView(int dir) {
 }
 
 // ------------------------------------------------------------- comandi
+// Azioni con cui l'utente chiede di vedere qualcosa: di notte alzano un poco la luce per un minuto
+static bool isManualAction(const String& cmd, JsonObjectConst c) {
+  if (cmd == "pin") return ui.pinned;
+  for (const char* k : {"view", "focus", "watch", "fx", "fxtap", "px", "pxclear", "pxfill", "game", "key", "timer", "wake"})
+    if (cmd == k) return true;
+  return false;
+}
+
 void handleCmd(JsonObjectConst c) {
   String cmd = c["cmd"] | "";
   uint32_t now = millis();
@@ -336,6 +344,7 @@ void handleCmd(JsonObjectConst c) {
     String t = c["t"] | "";
     if (t.length() && t != cfg.spRefresh) { { Lock l; cfg.spRefresh = t; } cfgSave(); }
   }
+  if (isManualAction(cmd, c)) { ui.manualOn = true; ui.manualAt = millis(); }
 }
 
 // ---------------------------------------------------------------- stato
@@ -353,7 +362,7 @@ String buildState() {
   d["pinned"] = ui.pinned;
   d["power"] = ui.power;
   d["off"] = ui.screenOff;
-  d["night"] = ui.nightActive;
+  d["night"] = isNightModeActive();
   d["nightForced"] = ui.nightForced;
   d["bri"] = cfg.bri;
   d["effBri"] = ui.effBri;
@@ -514,17 +523,105 @@ static void pushToMatrix(bool off) {
   matrix.show();
 }
 
+// ------------------------------------------------------- notte e luminosità
+static const int NIGHT_BOOST = 10;             // punti in più mentre l'utente sta usando il display di notte
+static const int UNSYNCED_BRI = 20;            // ora ancora sconosciuta: luce prudente
+static const int RED_MAX = 60 * 100 / 215;     // il rosso di pushToMatrix() equivale al 27% di bri
+static const int32_t MANUAL_HOLD_MS = 60000, RAMP_MS = 2000;
+static bool nightOn = false;
+static int maxBri = 100;
+static float level = -1;                       // luminosità in uscita adesso, percento
+
+bool isNightModeActive() { return nightOn; }
+int getEffectiveMaxBrightness() { return maxBri; }
+
+static bool clockReady() { return time(nullptr) > 1700000000; }
+
+// Inizio compreso, fine esclusa. Se coincidono la fascia è vuota.
+static bool inNightWindow() {
+  int a = parseHHMM(cfg.nightStart), b = parseHHMM(cfg.nightEnd);
+  if (!cfg.nightEnabled || a < 0 || b < 0 || !clockReady()) return false;
+  time_t t = time(nullptr);
+  struct tm tmv;
+  localtime_r(&t, &tmv);  // ora legale già applicata dalla stringa TZ
+  int m = tmv.tm_hour * 60 + tmv.tm_min;
+  return a <= b ? m >= a && m < b : m >= a || m < b;
+}
+
+// L'ora di rete si ritenta da sola, senza aspettare
+static void ntpTick(uint32_t now) {
+  static uint32_t last = 0;
+  if (clockReady() || WiFi.status() != WL_CONNECTED || now - last < 30000) return;
+  last = now;
+  configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
+}
+
 static void updateBrightness(uint32_t now) {
-  int b = cfg.bri;
+  // buio visto dal sensore, con un margine in uscita per non oscillare sulla soglia
+  static bool dark = false;
+  bool sensor = cfg.autoDim && ui.lux >= 0 && cfg.nightMode != "none";
+  dark = sensor && (ui.lux < cfg.nightLux || (dark && ui.lux < cfg.nightLux + max(1.0f, cfg.nightLux * 0.5f)));
+  nightOn = ui.nightForced || ui.schedMode == "night" || ui.schedMode == "off" || dark || inNightWindow();
+
+  // luce di giorno
+  int day = cfg.bri;
   if (cfg.autoDim && ui.lux >= 0) {
     float k = constrain(log10f(ui.lux + 1) / 2.5f, 0.0f, 1.0f);  // ~300 lux = pieno
-    b = min(cfg.bri, 6) + (int)((cfg.bri - min(cfg.bri, 6)) * k);
+    day = min(cfg.bri, 6) + (int)((cfg.bri - min(cfg.bri, 6)) * k);
   }
-  ui.effBri = constrain(b, 1, 100);
-  bool autoNight = cfg.autoDim && ui.lux >= 0 && ui.lux < cfg.nightLux && cfg.nightMode != "none";
-  ui.nightActive = ui.nightForced || ui.schedMode == "night" || autoNight;
-  bool awake = (int32_t)(ui.wakeUntil - now) > 0 || ((int32_t)(ui.interruptUntil - now) > 0 && ui.interruptView.length()) || ui.msgOn;
-  ui.screenOff = !ui.power || (!awake && (ui.schedMode == "off" || (ui.nightActive && cfg.nightMode == "off")));
+
+  if (ui.manualOn && (int32_t)(now - ui.manualAt) >= MANUAL_HOLD_MS) ui.manualOn = false;
+  // un messaggio senza scadenza non tiene acceso lo schermo tutta la notte
+  bool msg = ui.msgOn && (ui.apMode || ui.msgUntil || (int32_t)(now - ui.msgStart) < MANUAL_HOLD_MS);
+  bool manual = ui.manualOn || isArcadeActive() || msg;
+  bool awake = manual || (int32_t)(ui.wakeUntil - now) > 0 || ((int32_t)(ui.interruptUntil - now) > 0 && ui.interruptView.length());
+  bool blind = !clockReady() && (cfg.nightEnabled || cfg.schedule.length() > 2) && ui.lux < 50;  // potrebbe essere notte fonda
+
+  enum { L_OFF, L_NIGHT, L_MANUAL, L_BLIND, L_DAY };
+  int kind;
+  if (!awake && (ui.schedMode == "off" || (nightOn && cfg.nightMode == "off"))) { kind = L_OFF; maxBri = 1; }
+  else if (nightOn && manual) { kind = L_MANUAL; maxBri = min(cfg.bri, cfg.nightBrightness + NIGHT_BOOST); }
+  else if (nightOn) { kind = L_NIGHT; maxBri = min(cfg.bri, cfg.nightBrightness); }
+  else if (blind) { kind = L_BLIND; maxBri = min(cfg.bri, UNSYNCED_BRI); }
+  else { kind = L_DAY; maxBri = cfg.bri; }
+  int target = nightOn ? maxBri : min(day, maxBri);
+
+  // i passaggi di regime durano 2 s; di giorno il cursore dell'app risponde subito
+  static int lastKind = -1;
+  static bool ramp = false;
+  static float from = 0;
+  static uint32_t rampAt = 0;
+  if (kind != lastKind) {
+    ramp = lastKind >= 0;
+    from = level; rampAt = now; lastKind = kind;
+  }
+  if (!ui.power) { level = 1; from = 1; rampAt = now; ramp = true; }
+  else {
+    float p = constrain((int32_t)(now - rampAt) / (float)RAMP_MS, 0.0f, 1.0f);
+    if (p >= 1) ramp = false;
+    level = ramp ? from + (target - from) * p : target;
+  }
+  ui.effBri = constrain((int)lroundf(level), 1, 100);
+  ui.screenOff = !ui.power || (kind == L_OFF && !ramp);
+
+  // il rosso entra ed esce quando i due modi hanno la stessa luce, così non c'è scalino
+  if (cfg.nightMode != "red") ui.nightActive = nightOn;
+  else if (nightOn) ui.nightActive = !ramp || level <= RED_MAX;
+  else ui.nightActive = ui.nightActive && ramp && level <= RED_MAX;
+}
+
+// pushToMatrix() in rosso ha luce fissa: per seguire nightBrightness si attenua il disegno, poi lo si ripristina
+static void pushFrame() {
+  float k = level * 215 / (100 * 60);
+  if (ui.screenOff || !ui.nightActive || cfg.nightMode != "red" || k >= 1) { pushToMatrix(ui.screenOff); return; }
+  static uint16_t keep[MW * MH];
+  uint16_t* px = cv.getBuffer();
+  memcpy(keep, px, sizeof(keep));
+  int k8 = (int)(k * 256);
+  for (int i = 0; i < MW * MH; i++)
+    if (px[i]) px[i] = rgb(r565(px[i]) * k8 >> 8, g565(px[i]) * k8 >> 8, b565(px[i]) * k8 >> 8);
+  pushToMatrix(false);
+  memcpy(px, keep, sizeof(keep));
 }
 
 static void autoCycle(uint32_t now) {
@@ -546,7 +643,7 @@ static void autoCycle(uint32_t now) {
 
 // Segue Spotify e, con la rotazione attiva, lascia lo schermo appena non c'è più nulla da mostrare
 static void spotifyStep(uint32_t now) {
-  spotifyTick(now, ui.nightActive);
+  spotifyTick(now, isNightModeActive());
   static bool covered = false;
   bool cov = ui.view == "spotify" && (ui.msgOn || hasActiveFlight());
   if (cov != covered) { covered = cov; cov ? onSpotifyInterrupted() : onSpotifyResumed(); }
@@ -575,8 +672,9 @@ void setup() {
   Serial.printf("Protomatter: %d\n", (int)st);
   hwBegin();
   showMessage("LEO-01 MATRIX OS", 0x00C8FF, "ticker", 4);
+  updateBrightness(millis());  // prima di accendere: dopo un blackout potrebbe essere notte
   renderFrame(millis());
-  pushToMatrix(false);
+  pushFrame();
   netBegin();
   fetchBegin();
   mqttBegin();
@@ -600,6 +698,7 @@ void loop() {
     pxUploadReady = false;
     memcpy(pxCanvas, pxUpload, MW * MH * 2);
     setView("pixel", true);
+    ui.manualOn = true; ui.manualAt = millis();
   }
   hwLoop(now);
   netLoop();
@@ -607,7 +706,8 @@ void loop() {
   if (now - tMsg > 1000) { tMsg = now; checkScheduledMsgs(); }
   if (now - tLed > 500) { tLed = now; updateLed(); }
   autoCycle(now);
-  updateBrightness(now);
+  ntpTick(now);
+  updateBrightness(millis());
   arcadeTick(millis());
   flightTick(millis());  // non `now`: cooldown e coda possono partire a giro già iniziato
   spotifyStep(millis());
@@ -615,7 +715,7 @@ void loop() {
   if (now - tFrame >= 25) {  // ~40 fps
     tFrame = now;
     renderFrame(now);
-    pushToMatrix(ui.screenOff);
+    pushFrame();
   }
   if (wsClients() > 0 && now - tWs >= 100) {  // anteprima live nell'app: 10 fps
     tWs = now;
