@@ -5,8 +5,9 @@
 Config cfg;
 static Preferences prefs;
 
-#define J_STR(k, f) o[k] = cfg.f;
+static const int CONFIG_VERSION = 1;
 void cfgToJson(JsonObject o, bool secrets) {
+  o["configVersion"] = CONFIG_VERSION;
   o["name"] = cfg.name; o["lat"] = cfg.lat; o["lon"] = cfg.lon; o["place"] = cfg.place;
   o["radiusKm"] = cfg.radiusKm; o["altMin"] = cfg.altMin; o["altMax"] = cfg.altMax;
   o["priority"] = cfg.priority; o["favAirlines"] = cfg.favAirlines; o["favFlights"] = cfg.favFlights;
@@ -37,9 +38,15 @@ void cfgToJson(JsonObject o, bool secrets) {
   }
 }
 
+// un valore del tipo sbagliato non tocca quello in uso (all'avvio: il predefinito)
+static bool fits(JsonVariantConst v, const int&) { return v.is<float>(); }
+static bool fits(JsonVariantConst v, const float&) { return v.is<float>(); }
+static bool fits(JsonVariantConst v, const bool&) { return v.is<bool>(); }
+static bool fits(JsonVariantConst v, const String&) { return v.is<const char*>(); }
+
 template <typename T>
 static bool setIf(JsonObjectConst o, const char* k, T& dst) {
-  if (o[k].isNull()) return false;
+  if (!fits(o[k], dst)) return false;
   T v = o[k].as<T>();
   if (v == dst) return false;
   dst = v;
@@ -50,6 +57,8 @@ static bool setArr(JsonObjectConst o, const char* k, String& dst) {
   String s;
   if (o[k].is<const char*>()) s = o[k].as<String>(); else serializeJson(o[k], s);
   if (s == dst) return false;
+  JsonDocument check;
+  if (deserializeJson(check, s) || !check.is<JsonArray>()) return false;
   dst = s;
   return true;
 }
@@ -105,6 +114,17 @@ bool cfgFromJson(JsonObjectConst o) {
   cfg.flightCooldownSec = constrain(cfg.flightCooldownSec, 0, 900);
   cfg.flightDedupeSec = constrain(cfg.flightDedupeSec, 60, 7200);
   cfg.radiusKm = constrain(cfg.radiusKm, 1, 50);
+  cfg.altMin = constrain(cfg.altMin, 0, 60000);
+  cfg.altMax = constrain(cfg.altMax, 0, 60000);
+  if (cfg.altMin > cfg.altMax) std::swap(cfg.altMin, cfg.altMax);
+  cfg.lat = constrain(cfg.lat, -90.0f, 90.0f);
+  cfg.lon = constrain(cfg.lon, -180.0f, 180.0f);
+  cfg.nightLux = constrain(cfg.nightLux, 0, 1000);
+  cfg.lavaPal = constrain(cfg.lavaPal, 0, 3);
+  cfg.mqttPort = constrain(cfg.mqttPort, 1, 65535);
+  if (cfg.nightMode != "off" && cfg.nightMode != "none") cfg.nightMode = "red";
+  if (!listHas("nearest,lowest,cycle,favorites", cfg.priority.c_str())) cfg.priority = "nearest";
+  if (!cfg.tz.length()) cfg.tz = Config().tz;
   return data;
 }
 
@@ -115,7 +135,9 @@ void cfgLoad() {
   if (s.length()) {
     JsonDocument d;
     if (!deserializeJson(d, s)) cfgFromJson(d.as<JsonObjectConst>());
+    else Serial.println("[cfg] testo illeggibile: valori predefiniti");
   }
+  cfgSave();  // riscrive solo se qualcosa mancava o è stato corretto
 }
 
 void cfgSave() {
@@ -124,7 +146,8 @@ void cfgSave() {
   String s;
   serializeJson(d, s);
   prefs.begin("leo01", false);
-  prefs.putString("cfg", s);
+  // la flash si consuma: si scrive solo ciò che è cambiato
+  if (prefs.getString("cfg", "") != s && !prefs.putString("cfg", s)) Serial.printf("[cfg] salvataggio fallito (%u byte)\n", s.length());
   prefs.end();
   mqttCfgPublish = true;
 }

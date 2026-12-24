@@ -4,11 +4,18 @@
 #include <time.h>
 
 // ------------------------------------------------------------- testo
-static String fold(const String& in) {  // TomThumb ha solo ASCII: å ä ö -> A A O
-  String s;
-  for (int i = 0; i < (int)in.length(); i++) {
+// Il risultato sta in uno di 4 testi fissi che si riusano: vale fino a 4 chiamate dopo.
+static const String& fold(const char* in) {  // TomThumb ha solo ASCII: å ä ö -> A A O
+  static String ring[4];
+  static int next = 0;
+  String& s = ring[next];
+  next = (next + 1) % 4;
+  s.reserve(64);
+  s = "";
+  const int n = strlen(in);
+  for (int i = 0; i < n; i++) {
     uint8_t c = in[i];
-    if (c == 0xC3 && i + 1 < (int)in.length()) {
+    if (c == 0xC3 && i + 1 < n) {
       uint8_t d = in[++i];
       if (d == 0xA5 || d == 0xA4 || d == 0x85 || d == 0x84 || d == 0xA0 || d == 0x80) s += 'A';
       else if (d == 0xB6 || d == 0x96 || d == 0xB2 || d == 0xB8 || d == 0x98) s += 'O';
@@ -21,12 +28,17 @@ static String fold(const String& in) {  // TomThumb ha solo ASCII: å ä ö -> A
   s.toUpperCase();
   return s;
 }
-static void txtS(int x, int y, const String& s, uint16_t c) {
+static const String& fold(const String& in) { return fold(in.c_str()); }
+// decimale in un testo corto: String(float, n) prende memoria ogni volta
+struct Dec { char s[16]; Dec(float v, int n) { snprintf(s, sizeof(s), "%.*f", n, v); } };
+static void txtS(int x, int y, const char* s, uint16_t c) {
   cv.setFont(&TomThumb); cv.setTextSize(1); cv.setTextColor(c); cv.setCursor(x, y + 5); cv.print(s);
 }
-static void txtB(int x, int y, const String& s, uint16_t c, int size = 1) {
+static void txtS(int x, int y, const String& s, uint16_t c) { txtS(x, y, s.c_str(), c); }
+static void txtB(int x, int y, const char* s, uint16_t c, int size = 1) {
   cv.setFont(NULL); cv.setTextSize(size); cv.setTextColor(c); cv.setCursor(x, y); cv.print(s);
 }
+static void txtB(int x, int y, const String& s, uint16_t c, int size = 1) { txtB(x, y, s.c_str(), c, size); }
 static int wS(const String& s) { return s.length() * 4; }
 static int wB(const String& s, int size = 1) { return s.length() * 6 * size; }
 static void txtSR(int xr, int y, const String& s, uint16_t c) { txtS(xr - wS(s) + 1, y, s, c); }
@@ -138,7 +150,7 @@ static void vRadar(uint32_t now) {
   Flight sel;
   bool have = activeFlightSnapshot(sel);
   if (!have) {
-    std::vector<Flight> fl;
+    static std::vector<Flight> fl;  // statico: la memoria si riusa
     { Lock l; fl = D.flights; }
     const Flight* p = pickFlight(fl);
     if (p) { sel = *p; have = true; }
@@ -207,7 +219,7 @@ static void vRadar(uint32_t now) {
 }
 
 static void vMap(uint32_t now) {
-  std::vector<Flight> fl;
+  static std::vector<Flight> fl;
   { Lock l; fl = D.flights; }
   const int cx = 15, cy = 16, R = 15;
   cv.drawCircle(cx, cy, R, dim565(C_GREEN, 70));
@@ -234,7 +246,7 @@ static void vMap(uint32_t now) {
   if (f) {
     txtS(34, 8, f->disp, C_WHITE);
     txtS(34, 15, f->ground ? String("GND") : String(f->alt / 100 < 10 ? "0" : "") + String(f->alt / 100) + "FL", altColor(f->alt, f->ground));
-    txtS(34, 22, String(f->dist, 1) + "KM", C_AMBER);
+    txtS(34, 22, String(Dec(f->dist, 1).s) + "KM", C_AMBER);
   } else txtS(34, 12, "EMPTY", C_GREY);
   // legenda quote
   cv.fillRect(34, 29, 3, 2, C_GREEN); cv.fillRect(40, 29, 3, 2, C_CYAN); cv.fillRect(46, 29, 3, 2, C_YELLOW);
@@ -257,9 +269,11 @@ static void vWatch(uint32_t now) {
   drawPlaneTop(px - 2, 15, C_WHITE);
   uint16_t sc = !strcmp(w.status, "SEARCHING") || !strcmp(w.status, "NO SIGNAL") ? C_AMBER : C_GREEN;
   txtB(0, 21, w.status, sc);
-  String det = w.found ? thousands(w.f.alt) + "FT " + w.f.gs + "KT" : String("");
-  if (w.remKm >= 0) det += String(" ") + w.remKm + "KM";
-  if (w.eta[0]) det += String(" ETA ") + w.eta;
+  static String det;
+  det = "";
+  if (w.found) { det += thousands(w.f.alt); det += "FT "; det += w.f.gs; det += "KT"; }
+  if (w.remKm >= 0) { det += " "; det += w.remKm; det += "KM"; }
+  if (w.eta[0]) { det += " ETA "; det += w.eta; }
   marquee(0, 63, 29 - 2, det, C_AMBER, false, now);
 }
 
@@ -575,12 +589,13 @@ static void vTicker(uint32_t now) {
   txtS(0, 1, "EUR/SEK", C_CYAN);
   struct tm t;
   if (getLocalTime(&t, 0)) { char b[6]; strftime(b, 6, "%H:%M", &t); txtSR(63, 1, b, C_GREY); }
-  txtBC(8, r > 0 ? String(r, 2) : String("--.--"), C_AMBER, 2);
-  String s = "TODAY " + String(st.count) + " FLIGHTS OVERHEAD";
+  txtBC(8, r > 0 ? String(Dec(r, 2).s) : String("--.--"), C_AMBER, 2);
+  static String s;
+  s = "TODAY "; s += st.count; s += " FLIGHTS OVERHEAD";
   int top = -1;
   for (int i = 0; i < st.nOps; i++) if (top < 0 || st.ops[i].n > st.ops[top].n) top = i;
-  if (top >= 0) s += String(" - TOP ") + st.ops[top].op;
-  if (st.lowCs[0]) s += String(" - LOWEST ") + st.lowCs + " " + st.lowAlt + "FT";
+  if (top >= 0) { s += " - TOP "; s += st.ops[top].op; }
+  if (st.lowCs[0]) { s += " - LOWEST "; s += st.lowCs; s += " "; s += st.lowAlt; s += "FT"; }
   marquee(0, 63, 26, s, C_GREY, false, now);
 }
 
@@ -592,14 +607,16 @@ static void vStats(uint32_t now) {
   txtS(wB(String(st.count), 2) + 2, 16, "FLIGHTS", C_GREY);
   int top = -1;
   for (int i = 0; i < st.nOps; i++) if (top < 0 || st.ops[i].n > st.ops[top].n) top = i;
-  String s;
+  static String s;
+  s = "";
   if (top >= 0) {
     const char* ia = airlineIata(st.ops[top].op);
-    s += String("TOP ") + (ia ? ia : st.ops[top].op) + " x" + st.ops[top].n + "  ";
+    s += "TOP "; s += ia ? ia : st.ops[top].op; s += " x"; s += st.ops[top].n; s += "  ";
   }
-  if (st.lowCs[0]) s += String("LOWEST ") + st.lowCs + " " + thousands(st.lowAlt) + "FT  ";
-  if (st.closeCs[0]) s += String("CLOSEST ") + st.closeCs + " " + String(st.closeKm, 1) + "KM";
-  marquee(0, 63, 26, s.length() ? s : String("WAITING..."), C_AMBER, false, now);
+  if (st.lowCs[0]) { s += "LOWEST "; s += st.lowCs; s += " "; s += thousands(st.lowAlt); s += "FT  "; }
+  if (st.closeCs[0]) { s += "CLOSEST "; s += st.closeCs; s += " "; s += Dec(st.closeKm, 1).s; s += "KM"; }
+  if (!s.length()) s = "WAITING...";
+  marquee(0, 63, 26, s, C_AMBER, false, now);
 }
 
 // ---- messaggi

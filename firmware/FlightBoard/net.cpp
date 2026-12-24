@@ -249,48 +249,49 @@ void netBegin() {
   wifiCredsLoad(ssid, pass);
   WiFi.setHostname("flightboard");
   WiFi.mode(WIFI_STA);
-  bool ok = false;
-  if (ssid.length()) {
-    WiFi.begin(ssid.c_str(), pass.c_str());
-    showMessage("WIFI " + ssid, 0x00C8FF, "scroll", 0);
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) delay(200);
-    ok = WiFi.status() == WL_CONNECTED;
-  }
-  if (ok) {
-    WiFi.setSleep(false);
-    ipStr = WiFi.localIP().toString();
-    MDNS.begin("flightboard");
-    MDNS.addService("http", "tcp", 80);
-    MDNS.addService("leo01", "tcp", 80);
-    configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
-    ArduinoOTA.setHostname("flightboard");
-    ArduinoOTA.onStart([]() { showMessage("OTA...", 0x00C8FF, "static", 300); });
-    ArduinoOTA.begin();
-    showMessage(ipStr, 0x28DC5A, "static", 6);
-  } else {
-    startAP();
-  }
+  WiFi.setAutoReconnect(false);  // i tentativi li scandisce netLoop()
+  // Con una rete già salvata non si aspetta e non si apre l'hotspot: il pannello parte subito
+  // e la connessione arriva quando arriva. L'hotspot resta sui due tasti tenuti 5 secondi.
+  if (ssid.length()) WiFi.begin(ssid.c_str(), pass.c_str());
+  else startAP();
   setupRoutes();
   server.begin();
 }
 
-static uint32_t lastWifiCheck = 0, lostSince = 0;
+static uint32_t lastWifiCheck = 0, tryAt = 0;
+static int tries = 0;
+static bool wasUp = false, servicesUp = false;
+
+// a ogni connessione riuscita
+static void onWifiUp() {
+  WiFi.setSleep(false);
+  ipStr = WiFi.localIP().toString();
+  configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
+  if (servicesUp) return;
+  servicesUp = true;
+  MDNS.begin("flightboard");
+  MDNS.addService("http", "tcp", 80);
+  MDNS.addService("leo01", "tcp", 80);
+  ArduinoOTA.setHostname("flightboard");
+  ArduinoOTA.onStart([]() { showMessage("OTA...", 0x00C8FF, "static", 300); });
+  ArduinoOTA.begin();
+  if (millis() < 60000) showMessage(ipStr, 0x28DC5A, "static", 6);  // solo se il router era già pronto
+}
+
 void netLoop() {
   if (ui.apMode) { dns.processNextRequest(); return; }
-  ArduinoOTA.handle();
+  if (servicesUp) ArduinoOTA.handle();
   uint32_t now = millis();
-  if (now - lastWifiCheck > 2000) {
-    lastWifiCheck = now;
-    ws.cleanupClients();
-    if (WiFi.status() != WL_CONNECTED) {
-      if (!lostSince) lostSince = now;
-      if (now - lostSince > 10000) { WiFi.reconnect(); lostSince = now; }
-    } else {
-      lostSince = 0;
-      ipStr = WiFi.localIP().toString();
-    }
-  }
+  if (now - lastWifiCheck <= 1000) return;
+  lastWifiCheck = now;
+  ws.cleanupClients();
+  bool up = WiFi.status() == WL_CONNECTED;
+  if (up && !wasUp) { tries = 0; onWifiUp(); }
+  if (!up && wasUp) { tries = 0; tryAt = now; }
+  wasUp = up;
+  if (up) return;
+  static const uint32_t WAIT[] = {10000, 30000, 60000};  // poi sempre ogni minuto
+  if (now - tryAt >= WAIT[min(tries, 2)]) { tryAt = now; tries++; WiFi.reconnect(); }
 }
 
 void netStartSetup() { startAP(); }

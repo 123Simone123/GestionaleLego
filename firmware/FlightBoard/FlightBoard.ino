@@ -2,6 +2,8 @@
 // Flight tracker & smart LED display — Adafruit MatrixPortal S3 + pannello RGB 64x32
 #include "app.h"
 #include <WiFi.h>
+#include <ArduinoOTA.h>
+#include <esp_task_wdt.h>
 #include <Adafruit_Protomatter.h>
 #include <time.h>
 
@@ -179,7 +181,7 @@ void handleCmd(JsonObjectConst c) {
   else if (cmd == "prev") stepView(-1);
   else if (cmd == "auto") { cfg.autoCycle = c["on"] | true; if (cfg.autoCycle) setPin(false); saveAt = now + 1500; }
   else if (cmd == "pin") setPin(c["on"] | !ui.pinned, c["sec"] | 0);
-  else if (cmd == "bri") { cfg.bri = constrain((int)(c["v"] | 85), 1, 100); saveAt = now + 2000; }
+  else if (cmd == "bri") { if (c["v"].is<float>()) { cfg.bri = constrain(c["v"].as<int>(), 1, 100); saveAt = now + 2000; } }  // senza valore non cambia nulla
   else if (cmd == "night") ui.nightForced = c["on"] | !ui.nightForced;
   else if (cmd == "power") ui.power = c["on"] | !ui.power;
   else if (cmd == "wake") { ui.wakeUntil = now + 60000; ui.power = true; }
@@ -270,6 +272,38 @@ void handleCmd(JsonObjectConst c) {
   if (isManualAction(cmd, c)) { ui.manualOn = true; ui.manualAt = millis(); }
 }
 
+// ----------------------------------------------------------- salute 24/7
+static const char* resetReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    default: return "other";
+  }
+}
+
+// Se il disegno o la rete restano fermi per 90 s la scheda si riavvia da sola. Una singola richiesta HTTP
+// lenta non ci arriva mai: connessione 6 s, TLS 10 s, risposta 9 s, lettura 15 s, più il DNS.
+static void watchdogBegin() {
+  esp_task_wdt_config_t wc = {};
+  wc.timeout_ms = 90000;
+  wc.idle_core_mask = 0;
+  wc.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&wc) != ESP_OK) esp_task_wdt_init(&wc);
+  esp_task_wdt_add(nullptr);  // questo task: loop()
+  ArduinoOTA.onProgress([](unsigned int, unsigned int) { esp_task_wdt_reset(); });
+}
+
+static void healthTick(uint32_t now) {
+  esp_task_wdt_reset();
+  static uint32_t last = 0;
+  if (now - last < 300000) return;
+  last = now;
+  Serial.printf("[salute] heap %u, minimo %u, wifi %d dBm, acceso da %lu min\n", ESP.getFreeHeap(), ESP.getMinFreeHeap(), WiFi.RSSI(), (unsigned long)(now / 60000));
+}
+
 // ---------------------------------------------------------------- stato
 String buildState() {
   JsonDocument d;
@@ -292,6 +326,7 @@ String buildState() {
   d["lux"] = ui.lux;
   d["ip"] = ipStr;
   d["rssi"] = WiFi.RSSI();
+  d["wifiRssi"] = WiFi.RSSI(); d["freeHeap"] = ESP.getFreeHeap(); d["minFreeHeap"] = ESP.getMinFreeHeap(); d["resetReason"] = resetReason();
   d["ap"] = ui.apMode;
   d["rot"] = cfg.rotate180;
   d["fx"] = cfg.fx;
@@ -569,6 +604,8 @@ void setup() {
   updateBrightness(millis());  // prima di accendere: dopo un blackout potrebbe essere notte
   renderFrame(millis());
   pushFrame();
+  Serial.printf("[salute] ultimo riavvio: %s\n", resetReason());
+  watchdogBegin();
   netBegin();
   fetchBegin();
   mqttBegin();
@@ -577,6 +614,7 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+  healthTick(now);
   static uint32_t tFrame = 0, tWs = 0, tState = 0, tSched = 0, tMsg = 0, tLed = 0;
 
   String c;

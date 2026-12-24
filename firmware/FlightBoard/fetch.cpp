@@ -5,6 +5,7 @@
 #include <HTTPClient.h>
 #include <JPEGDEC.h>
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 #include <map>
 #include <time.h>
 
@@ -52,15 +53,51 @@ static int lastRetryAfter = 0;
 static void noteRetryAfter(HTTPClient& http, int code) { lastRetryAfter = code == 429 ? max(0L, http.header("Retry-After").toInt()) : 0; }
 static const char* RETRY_HDR[] = {"Retry-After"};
 
+// Tempi stretti per ogni connessione: il predefinito aspetterebbe il TLS per 2 minuti
+static void openClient(WiFiClientSecure& cli, HTTPClient& http, int timeoutMs = 9000) {
+  esp_task_wdt_reset();
+  cli.setInsecure();
+  cli.setHandshakeTimeout(10);
+  http.useHTTP10(true);  // niente risposte a blocchi
+  http.setTimeout(timeoutMs);
+  http.setConnectTimeout(6000);
+}
+
+// Lettura con un tetto di byte e di tempo totale: una risposta enorme o goccia a goccia non blocca nulla
+struct CappedReader {
+  HTTPClient& http;
+  size_t left;
+  uint32_t t0 = millis();
+  uint8_t buf[512];
+  size_t pos = 0, len = 0;
+  CappedReader(HTTPClient& h, size_t cap) : http(h), left(cap) {}
+  int read() {
+    if (pos == len) {
+      auto* s = http.getStreamPtr();
+      if (!s || !left || millis() - t0 > 15000) return -1;
+      int a = s->available();
+      size_t want = min(min((size_t)max(a, 1), sizeof(buf)), left);
+      len = s->readBytes(buf, want);
+      pos = 0;
+      left -= len;
+      if (!len) return -1;
+    }
+    return buf[pos++];
+  }
+  size_t readBytes(char* out, size_t n) {
+    size_t k = 0;
+    for (int c; k < n && (c = read()) >= 0; k++) out[k] = (char)c;
+    return k;
+  }
+};
+static const size_t JSON_MAX = 512 * 1024, JSON_MAX_FIDS = 2 * 1024 * 1024;
+
 // GET JSON con filtro facoltativo. Restituisce il codice HTTP (o <0)
 static int getJson(const String& url, JsonDocument& doc, JsonDocument* filter = nullptr,
-                   const char* h1 = nullptr, const String& v1 = "", const char* h2 = nullptr, const String& v2 = "") {
+                   const char* h1 = nullptr, const String& v1 = "", const char* h2 = nullptr, const String& v2 = "", size_t cap = JSON_MAX) {
   WiFiClientSecure cli;
-  cli.setInsecure();
   HTTPClient http;
-  http.useHTTP10(true);
-  http.setTimeout(9000);
-  http.setConnectTimeout(6000);
+  openClient(cli, http);
   if (!http.begin(cli, url)) return -1;
   http.addHeader("User-Agent", "LEO01-MatrixOS/" FW_VERSION);
   http.addHeader("Accept", "application/json");
@@ -70,8 +107,8 @@ static int getJson(const String& url, JsonDocument& doc, JsonDocument* filter = 
   int code = http.GET();
   noteRetryAfter(http, code);
   if (code == 200) {
-    DeserializationError e = filter ? deserializeJson(doc, http.getStream(), DeserializationOption::Filter(*filter))
-                                    : deserializeJson(doc, http.getStream());
+    CappedReader in(http, http.getSize() > (int)cap ? 0 : cap);
+    DeserializationError e = filter ? deserializeJson(doc, in, DeserializationOption::Filter(*filter)) : deserializeJson(doc, in);
     if (e) { Serial.printf("JSON %s: %s\n", url.c_str(), e.c_str()); code = -2; }
   }
   http.end();
@@ -100,25 +137,28 @@ static void cleanStr(JsonVariantConst v, char* out, size_t n) {
 
 static int postForm(const String& url, const String& body, String& resp, const char* auth = nullptr) {
   WiFiClientSecure cli;
-  cli.setInsecure();
   HTTPClient http;
-  http.setTimeout(9000);
+  openClient(cli, http);
   if (!http.begin(cli, url)) return -1;
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   if (auth) http.addHeader("Authorization", auth);
   http.collectHeaders(RETRY_HDR, 1);
   int code = http.POST(body);
   noteRetryAfter(http, code);
-  resp = http.getString();
+  resp = "";
+  if (code > 0) {
+    resp.reserve(1024);
+    CappedReader in(http, 16384);
+    for (int c; (c = in.read()) >= 0;) resp += (char)c;
+  }
   http.end();
   return code;
 }
 
 static int sendSimple(const char* method, const String& url, const String& bearer, const String& body = "") {
   WiFiClientSecure cli;
-  cli.setInsecure();
   HTTPClient http;
-  http.setTimeout(8000);
+  openClient(cli, http, 8000);
   if (!http.begin(cli, url)) return -1;
   http.addHeader("Authorization", "Bearer " + bearer);
   http.addHeader("Content-Length", String(body.length()));
@@ -485,7 +525,7 @@ static void fetchFids(const Config& c) {
   f["remarksEnglish"] = true;
   JsonDocument doc(&spiAlloc);
   int code = getJson("https://api.swedavia.se/flightinfo/v2/" + c.fidsAirport + "/departures/" + date, doc, &filter,
-                     "Ocp-Apim-Subscription-Key", c.swedaviaKey, "Cache-Control", "no-cache");
+                     "Ocp-Apim-Subscription-Key", c.swedaviaKey, "Cache-Control", "no-cache", JSON_MAX_FIDS);
   if (code != 200) { Lock l; snprintf(D.fidsErr, sizeof(D.fidsErr), "SWEDAVIA HTTP %d", code); return; }
   time_t nowT = time(nullptr);
   FidsRow rows[8];
@@ -645,11 +685,8 @@ static bool downloadCover(const char* url, uint16_t* out) {
   if (!jpgBuf) jpgBuf = (uint8_t*)heap_caps_malloc(JPG_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!jpgBuf) return false;
   WiFiClientSecure cli;
-  cli.setInsecure();
   HTTPClient http;
-  http.useHTTP10(true);  // niente risposta a blocchi
-  http.setTimeout(8000);
-  http.setConnectTimeout(6000);
+  openClient(cli, http, 8000);
   if (!http.begin(cli, url)) return false;
   int code = http.GET();
   int len = http.getSize();
@@ -806,8 +843,8 @@ static void sendNtfy() {
   { Lock l; topic = cfg.ntfyTopic; }
   if (!topic.length()) return;
   WiFiClientSecure cli;
-  cli.setInsecure();
   HTTPClient http;
+  openClient(cli, http);
   if (!http.begin(cli, "https://ntfy.sh/" + topic)) return;
   http.addHeader("Title", n.title);
   http.addHeader("Tags", n.tags);
@@ -818,10 +855,19 @@ static void sendNtfy() {
 // ------------------------------------------------------------------ task
 static void fetchTask(void*) {
   uint32_t tFl = 0, tMetar = 0, tWx = 0, tSl = 0, tFids = 0, tFx = 0, tSp = 0, tWatch = 0;
-  bool first = true;
+  bool first = false, online = false;
+  esp_task_wdt_add(nullptr);
   for (;;) {
-    if (WiFi.status() != WL_CONNECTED || ui.apMode) { boPlanes.ok(); boHexdb.ok(); delay(1000); continue; }
+    esp_task_wdt_reset();
+    if (WiFi.status() != WL_CONNECTED || ui.apMode) { online = false; boPlanes.ok(); boHexdb.ok(); delay(1000); continue; }
     uint32_t now = millis();
+    if (!online) {
+      // appena connessi: una richiesta alla volta, distanziate, per non sommare i picchi di memoria e corrente
+      online = true;
+      auto in = [&](uint32_t every, uint32_t wait) { return now - every + wait + random(1000); };
+      tFl = in(8000, 1500); tWatch = in(10000, 3000); tSp = in(13000, 4500); tSl = in(30000, 6500);
+      tMetar = in(600000, 9000); tWx = in(600000, 11500); tFids = in(120000, 14000); tFx = in(3600000, 17000);
+    }
     Config c;
     { Lock l; c = cfg; }
     uint32_t flags = reqFlags;
