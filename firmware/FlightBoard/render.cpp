@@ -697,9 +697,7 @@ void renderFrame(uint32_t now) {
   cv.setTextWrap(false);
   cv.cp437(true);
   cv.noClip();
-  String v = ui.view;
-  if (ui.msgOn) v = "message";
-  else if (ui.interruptView.length() && (int32_t)(ui.interruptUntil - now) > 0) v = ui.interruptView;
+  const String& v = arbiterScene();
   if (v == "radar") vRadar(now);
   else if (v == "map") vMap(now);
   else if (v == "watch") vWatch(now);

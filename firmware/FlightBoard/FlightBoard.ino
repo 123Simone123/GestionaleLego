@@ -22,11 +22,12 @@ static uint32_t rebootAt = 0, saveAt = 0;
 // Stato usato solo dal loop (core 1); da D.flights (core 0) si copia sempre sotto mutex.
 static Flight cardFlight;
 static int cardSec = 0;
+static uint32_t cardAt = 0;
 static bool cooling = false;      // pausa tra due schede automatiche, parte alla chiusura
 static uint32_t cooldownAt = 0;
 
 bool hasActiveFlight() {
-  return cardSec > 0 && ui.interruptView == "radar" && (int32_t)(ui.interruptUntil - millis()) > 0;
+  return cardSec > 0 && millis() - cardAt < (uint32_t)cardSec * 1000UL;
 }
 
 int getActiveFlightDurationSec() { return hasActiveFlight() ? cardSec : 0; }
@@ -36,9 +37,7 @@ void onFlightDismissed() {
   cardSec = 0;
   cooling = true;
   cooldownAt = millis();
-  ui.interruptView = "";
   if (ui.focusUntil) { ui.focusHex[0] = 0; ui.focusUntil = 0; }  // non tocca un volo scelto dall'app
-  ui.viewSince = millis();  // la vista che torna sotto riparte con il suo tempo pieno
 }
 
 static bool sameFlight(const char* hexA, const char* csA, const Flight& b) {
@@ -73,11 +72,10 @@ static void startFlightCard(const Flight& f) {
   uint32_t now = millis();
   cardFlight = f;
   cardSec = cfg.flightCardSec;
+  cardAt = now;
   uint32_t until = now + (uint32_t)cardSec * 1000UL;
   strlcpy(ui.focusHex, f.hex, sizeof(ui.focusHex));
   ui.focusUntil = until;
-  ui.interruptView = "radar";
-  ui.interruptUntil = until;
   markSeen(f, now);
 }
 
@@ -104,9 +102,10 @@ static void offerPending(const FlightCand& c, uint32_t now) {
   pendingFlight.at = now;
 }
 
-static void flightTick(uint32_t now) {
-  for (auto& s : seenRing) if (s.used && now - s.at >= (uint32_t)cfg.flightDedupeSec * 1000UL) s.used = false;
-  if (cooling && now - cooldownAt >= (uint32_t)cfg.flightCooldownSec * 1000UL) cooling = false;
+void flightTick(uint32_t now) {
+  if (!hasActiveFlight()) onFlightDismissed();  // scheda scaduta: rilascia lo schermo
+  for (auto& s : seenRing) if (s.used && since(now, s.at) >= (uint32_t)cfg.flightDedupeSec * 1000UL) s.used = false;
+  if (cooling && since(now, cooldownAt) >= (uint32_t)cfg.flightCooldownSec * 1000UL) cooling = false;
 
   std::vector<FlightCand> cands;
   {
@@ -125,7 +124,7 @@ static void flightTick(uint32_t now) {
 
   if (!pendingFlight.on) return;
   const FlightCand& p = pendingFlight.c;
-  if (now - pendingFlight.at >= PENDING_FLIGHT_TTL_S * 1000UL) {
+  if (since(now, pendingFlight.at) >= PENDING_FLIGHT_TTL_S * 1000UL) {
     // scaduto: non deve rientrare in coda al prossimo fetch
     if (p.pri != FP_MANUAL) markSeen(p.f, now);
     pendingFlight.on = false;
@@ -163,82 +162,6 @@ bool activeFlightSnapshot(Flight& out) {
   return true;
 }
 
-// ---------------------------------------------------------------- viste
-void viewsList(std::vector<String>& out) {
-  out.clear();
-  const String& src = ui.schedViews.length() ? ui.schedViews : cfg.views;
-  int start = 0;
-  while (start < (int)src.length()) {
-    int e = src.indexOf(',', start);
-    if (e < 0) e = src.length();
-    String t = src.substring(start, e);
-    t.trim();
-    if (t.length()) out.push_back(t);
-    start = e + 1;
-  }
-  if (out.empty()) out.push_back("clock");
-}
-
-static bool viewUsable(const String& v) {
-  Lock l;
-  if (v == "watch") return D.watch.on;
-  if (v == "spotify") return isSpotifyActive();
-  if (v == "timer") return ui.timerOn;
-  return true;
-}
-
-static bool isGame(const String& v) { return v == "snake" || v == "flappy"; }
-static String beforeGame = "";      // dove tornare a fine partita
-static bool beforeGamePin = false;
-
-void setView(const String& v, bool pin) {
-  if (isGame(v) && !isGame(ui.view)) { beforeGame = ui.view; beforeGamePin = ui.pinned; }
-  onFlightDismissed();
-  ui.view = v;
-  ui.viewSince = millis();
-  ui.pinned = pin;
-  ui.msgOn = false;
-  ui.interruptView = "";
-  if (isGame(v)) { if (ui.game != v) gameStart(v); }
-  else gameReset();
-}
-
-bool isArcadeActive() { return ui.game.length() > 0; }
-
-void exitArcade() {
-  if (!isArcadeActive() && !isGame(ui.view)) return;
-  String v = beforeGame;
-  if (!v.length() || isGame(v) || !viewUsable(v)) {
-    std::vector<String> vs;
-    viewsList(vs);
-    v = vs[0];
-    for (auto& x : vs) if (!isGame(x) && viewUsable(x)) { v = x; break; }
-    if (isGame(v)) v = "clock";
-    beforeGamePin = false;
-  }
-  setView(v, beforeGamePin);
-  ui.manualOn = false;  // di notte si torna subito alla luce notturna
-}
-
-// Nessuna partita resta ferma sullo schermo; sotto un messaggio si aspetta che finisca
-static void arcadeTick(uint32_t now) {
-  if (isArcadeActive() && !ui.msgOn && now - gameLastInputMs() >= (uint32_t)cfg.arcadeIdleTimeoutSec * 1000UL) exitArcade();
-}
-
-static void stepView(int dir) {
-  if (isArcadeActive()) { exitArcade(); return; }
-  std::vector<String> vs;
-  viewsList(vs);
-  int i = -1;
-  for (int k = 0; k < (int)vs.size(); k++) if (vs[k] == ui.view) i = k;
-  for (int tries = 0; tries < (int)vs.size(); tries++) {
-    i = (i + dir + vs.size()) % vs.size();
-    if (viewUsable(vs[i])) break;
-  }
-  bool pin = ui.pinned;
-  setView(vs[i < 0 ? 0 : i], pin);
-}
-
 // ------------------------------------------------------------- comandi
 // Azioni con cui l'utente chiede di vedere qualcosa: di notte alzano un poco la luce per un minuto
 static bool isManualAction(const String& cmd, JsonObjectConst c) {
@@ -251,11 +174,11 @@ static bool isManualAction(const String& cmd, JsonObjectConst c) {
 void handleCmd(JsonObjectConst c) {
   String cmd = c["cmd"] | "";
   uint32_t now = millis();
-  if (cmd == "view") setView(c["v"] | "clock", c["pin"] | true);
+  if (cmd == "view") setView(c["v"] | "clock", c["pin"] | true, c["sec"] | 0);  // sec: blocco a tempo, 0 = senza scadenza
   else if (cmd == "next") stepView(1);
   else if (cmd == "prev") stepView(-1);
-  else if (cmd == "auto") { cfg.autoCycle = c["on"] | true; if (cfg.autoCycle) ui.pinned = false; saveAt = now + 1500; }
-  else if (cmd == "pin") ui.pinned = c["on"] | !ui.pinned;
+  else if (cmd == "auto") { cfg.autoCycle = c["on"] | true; if (cfg.autoCycle) setPin(false); saveAt = now + 1500; }
+  else if (cmd == "pin") setPin(c["on"] | !ui.pinned, c["sec"] | 0);
   else if (cmd == "bri") { cfg.bri = constrain((int)(c["v"] | 85), 1, 100); saveAt = now + 2000; }
   else if (cmd == "night") ui.nightForced = c["on"] | !ui.nightForced;
   else if (cmd == "power") ui.power = c["on"] | !ui.power;
@@ -276,7 +199,7 @@ void handleCmd(JsonObjectConst c) {
       showMessage(c["text"] | "", parseHexColor(c["color"] | "#FFAA00", 0xFFAA00), c["anim"] | "scroll", c["dur"] | 20);
     }
   }
-  else if (cmd == "restore") { onFlightDismissed(); ui.msgOn = false; ui.interruptView = ""; ui.focusHex[0] = 0; }
+  else if (cmd == "restore") { onFlightDismissed(); ui.msgOn = false; ui.focusHex[0] = 0; }
   else if (cmd == "focus" && ui.game.length()) {  // partita in corso: il volo scelto aspetta in coda
     FlightCand fc;
     fc.pri = FP_MANUAL;
@@ -294,7 +217,7 @@ void handleCmd(JsonObjectConst c) {
   }
   else if (cmd == "unwatch") {
     { Lock l; D.watch.on = false; }
-    if (ui.view == "watch") { ui.pinned = false; stepView(1); }
+    if (ui.view == "watch") { setPin(false); stepView(1); }
   }
   else if (cmd == "fx") {
     { Lock l; cfg.fx = c["name"] | cfg.fx; if (!c["pal"].isNull()) cfg.lavaPal = c["pal"]; }
@@ -323,7 +246,7 @@ void handleCmd(JsonObjectConst c) {
     ui.timerLabel = c["label"] | "TIMER";
     setView("timer", true);
   }
-  else if (cmd == "timerstop") { ui.timerOn = false; if (ui.view == "timer") { ui.pinned = false; stepView(1); } }
+  else if (cmd == "timerstop") { ui.timerOn = false; if (ui.view == "timer") { setPin(false); stepView(1); } }
   else if (cmd == "sp") fetchRequest((String("spotify:") + (c["a"] | "play")).c_str());
   else if (cmd == "refresh") fetchRequest("all");
   else if (cmd == "reboot") rebootAt = now + (c["delay"] | 500);
@@ -351,7 +274,7 @@ void handleCmd(JsonObjectConst c) {
 String buildState() {
   JsonDocument d;
   uint32_t now = millis();
-  String shown = ui.msgOn ? String("message") : (ui.interruptView.length() && (int32_t)(ui.interruptUntil - now) > 0) ? ui.interruptView : ui.view;
+  const String& shown = arbiterScene();
   d["type"] = "state";
   d["fw"] = FW_VERSION;
   d["name"] = cfg.name;
@@ -473,10 +396,9 @@ static void evalSchedule() {
       break;
     }
   }
-  // con una scheda volo in corso il cambio di fascia aspetta la sua fine (si ricontrolla ogni 10 s)
-  if (views != ui.schedViews && !hasActiveFlight()) {
+  if (views != ui.schedViews) {
     ui.schedViews = views;
-    if (views.length() && !ui.pinned) { std::vector<String> vs; viewsList(vs); setView(vs[0], false); }
+    if (views.length()) restartRotation();
   }
   ui.schedMode = mode;
 }
@@ -574,7 +496,7 @@ static void updateBrightness(uint32_t now) {
   // un messaggio senza scadenza non tiene acceso lo schermo tutta la notte
   bool msg = ui.msgOn && (ui.apMode || ui.msgUntil || (int32_t)(now - ui.msgStart) < MANUAL_HOLD_MS);
   bool manual = ui.manualOn || isArcadeActive() || msg;
-  bool awake = manual || (int32_t)(ui.wakeUntil - now) > 0 || ((int32_t)(ui.interruptUntil - now) > 0 && ui.interruptView.length());
+  bool awake = manual || (int32_t)(ui.wakeUntil - now) > 0 || hasActiveFlight();
   bool blind = !clockReady() && (cfg.nightEnabled || cfg.schedule.length() > 2) && ui.lux < 50;  // potrebbe essere notte fonda
 
   enum { L_OFF, L_NIGHT, L_MANUAL, L_BLIND, L_DAY };
@@ -624,34 +546,6 @@ static void pushFrame() {
   memcpy(px, keep, sizeof(keep));
 }
 
-static void autoCycle(uint32_t now) {
-  if (ui.msgOn && ui.msgUntil && (int32_t)(now - ui.msgUntil) > 0) ui.msgOn = false;
-  if (!hasActiveFlight()) onFlightDismissed();  // scheda scaduta: rilascia lo schermo
-  if (ui.interruptView.length() && (int32_t)(now - ui.interruptUntil) > 0) ui.interruptView = "";
-  if (ui.focusUntil && (int32_t)(now - ui.focusUntil) > 0) { ui.focusHex[0] = 0; ui.focusUntil = 0; }
-  if (!cfg.autoCycle || ui.pinned || ui.msgOn || ui.game.length() || hasActiveFlight()) return;
-  if ((int32_t)(now - ui.viewSince) > cfg.dwell * 1000) {  // viewSince può essere più recente di now
-    std::vector<String> vs;
-    viewsList(vs);
-    bool known = false;
-    for (auto& v : vs) if (v == ui.view) known = true;
-    if (!known) setView(vs[0], false);
-    else stepView(1);
-    ui.viewSince = now;
-  }
-}
-
-// Segue Spotify e, con la rotazione attiva, lascia lo schermo appena non c'è più nulla da mostrare
-static void spotifyStep(uint32_t now) {
-  spotifyTick(now, isNightModeActive());
-  static bool covered = false;
-  bool cov = ui.view == "spotify" && (ui.msgOn || hasActiveFlight());
-  if (cov != covered) { covered = cov; cov ? onSpotifyInterrupted() : onSpotifyResumed(); }
-  if (ui.view != "spotify" || cov || ui.pinned || !cfg.autoCycle || viewUsable("spotify")) return;
-  stepView(1);
-  if (ui.view == "spotify") setView("clock", false);  // in rotazione non c'è altro
-}
-
 static void updateLed() {
   bool noFlights;
   bool err;
@@ -678,10 +572,7 @@ void setup() {
   netBegin();
   fetchBegin();
   mqttBegin();
-  ui.viewSince = millis();
-  std::vector<String> vs;
-  viewsList(vs);
-  ui.view = vs[0];
+  restartRotation();  // si riparte sempre dalla rotazione: i blocchi non sopravvivono allo spegnimento
 }
 
 void loop() {
@@ -705,16 +596,13 @@ void loop() {
   if (now - tSched > 10000) { tSched = now; evalSchedule(); }
   if (now - tMsg > 1000) { tMsg = now; checkScheduledMsgs(); }
   if (now - tLed > 500) { tLed = now; updateLed(); }
-  autoCycle(now);
   ntpTick(now);
   updateBrightness(millis());
-  arcadeTick(millis());
-  flightTick(millis());  // non `now`: cooldown e coda possono partire a giro già iniziato
-  spotifyStep(millis());
+  arbiterTick(millis());  // non `now`: i tempi possono partire a giro già iniziato
 
   if (now - tFrame >= 25) {  // ~40 fps
     tFrame = now;
-    renderFrame(now);
+    renderFrame(millis());
     pushFrame();
   }
   if (wsClients() > 0 && now - tWs >= 100) {  // anteprima live nell'app: 10 fps

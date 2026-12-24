@@ -101,6 +101,8 @@ struct Config {
   int flightDedupeSec = 1200;   // lo stesso aereo non riapre una scheda, secondi (60..7200)
   bool autoCycle = true;
   int arcadeIdleTimeoutSec = 45;  // gioco senza input (anche dopo Game Over): si chiude dopo questi secondi (15..180)
+  String spotifyPriorityMode = "sticky";  // sticky: resta finché suona | alternate: si alterna con la rotazione
+  int spotifyAltTrackSec = 60, spotifyAltAmbientSec = 30;  // turni di "alternate", secondi (10..600)
   int spotifyPauseGraceSec = 120;  // Spotify in pausa resta a schermo per questi secondi (30..300, 0 = esce subito)
   String schedule = "[]";    // [{"d":"12345","s":"07:00","e":"08:30","v":"sl,clock"}], v: elenco viste | night | off
   String countdowns = "[]";  // [{"n":"LEFT SEAT","t":1767225600,"i":"plane"}]
@@ -213,7 +215,7 @@ struct UiState {
   String view = "radar";
   bool pinned = false, power = true, nightForced = false, nightActive = false, screenOff = false;
   uint32_t viewSince = 0;
-  String interruptView = ""; uint32_t interruptUntil = 0;
+  int pinSec = 0; uint32_t pinAt = 0;  // durata del blocco, 0 = senza scadenza
   char focusHex[8] = "";  // volo scelto dall'app o da un alert
   uint32_t focusUntil = 0;
   uint32_t wakeUntil = 0;
@@ -257,7 +259,18 @@ const char* spotifyStateName();  // per lo stato JSON
 bool isNightModeActive();         // fascia oraria, sensore, programmazione o comando
 int getEffectiveMaxBrightness();  // tetto attuale in percento
 
-// Giochi (fx.cpp e FlightBoard.ino), solo dal loop (core 1)
+// Tempo passato da `at`. Se `at` è stato preso un attimo dopo `now`, nello stesso giro, vale 0 e non 49 giorni.
+inline uint32_t since(uint32_t now, uint32_t at) { return (int32_t)(now - at) > 0 ? now - at : 0; }
+
+// DisplayArbiter (arbiter.cpp), solo dal loop (core 1)
+void arbiterTick(uint32_t now);
+const String& arbiterScene();    // la vista da disegnare in questo momento
+void stepView(int dir);
+void setPin(bool on, int sec = 0);
+void restartRotation();
+void flightTick(uint32_t now);   // FlightBoard.ino: cooldown, coda e fine della scheda volo
+
+// Giochi (fx.cpp e arbiter.cpp), solo dal loop (core 1)
 bool isArcadeActive();
 void exitArcade();          // chiude la partita e torna alla vista di prima
 void gameReset();           // azzera la sessione, senza cambiare vista
@@ -327,6 +340,6 @@ String utf8ToCp437(const String& s);
 String upper(const String& s);
 bool listHas(const String& csv, const char* item);
 void viewsList(std::vector<String>& out);
-void setView(const String& v, bool pin);
+void setView(const String& v, bool pin = false, int sec = 0);
 void handleCmd(JsonObjectConst c);
 String buildState();
