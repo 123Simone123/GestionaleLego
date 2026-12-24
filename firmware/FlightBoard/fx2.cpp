@@ -710,14 +710,36 @@ static void fxNebula2(uint32_t now) {
 }
 
 // =============================================================== PLASMA
+// Quattro onde a passi diversi, tarate sui 64x32: orizzontale 38 px, verticale 22 px, diagonale 27 px,
+// radiale 17 px da un centro che si sposta. La somma percorre una tavolozza ciclica.
 static void fxPlasma2(uint32_t now) {
-  float t = tsec(now);
-  for (int y = 0; y < MH; y++)
-    for (int x = 0; x < MW; x++) {
-      float v = sinf(x * 0.14f + t * 1.1f) + sinf(y * 0.18f - t * 0.9f) + sinf((x + y) * 0.11f + t * 0.7f) +
-                sinf(sqrtf((x - 32) * (x - 32) + (y - 16) * (y - 16)) * 0.22f - t * 1.3f);
-      cv.drawPixel(x, y, rgb(128 + 127 * sinf(v), 128 + 127 * sinf(v + 2.094f), 128 + 127 * sinf(v + 4.188f)));
+  static uint8_t PAL[256][3];
+  static bool ready = false;
+  if (!ready) {
+    ready = true;
+    static const uint8_t K[6][3] = {{14, 26, 92}, {18, 96, 142}, {30, 140, 146}, {104, 56, 150}, {176, 70, 122}, {206, 122, 72}};
+    for (int i = 0; i < 256; i++) {
+      float p = i * 6 / 256.0f;
+      int a = (int)p % 6, b = (a + 1) % 6;
+      float f = p - (int)p;
+      f = f * f * (3 - 2 * f);
+      for (int c = 0; c < 3; c++) PAL[i][c] = K[a][c] + (K[b][c] - K[a][c]) * f;
     }
+  }
+  const float a1 = turn(now, 21000), a2 = turn(now, 17000), a3 = turn(now, 26000), a4 = turn(now, 13000);
+  const float cx = 32 + 17 * lsin(turn(now, 37000)), cy = 16 + 9 * lsin(turn(now, 29000) + 1);
+  const float cyc = (now % 48000) * 256.0f / 48000;
+  float h[MW];
+  for (int x = 0; x < MW; x++) h[x] = lsin(x * (2 * PI / 38) + a1);
+  for (int y = 0; y < MH; y++) {
+    const float v = lsin(y * (2 * PI / 22) - a2);
+    for (int x = 0; x < MW; x++) {
+      const float d = sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy));
+      const float s = h[x] + v + lsin((x + y) * 0.7071f * (2 * PI / 27) + a3) + lsin(d * (2 * PI / 17) - a4);
+      const uint8_t* p = PAL[(int)(s * 30 + cyc + 512) & 255];   // -4..4 copre poco meno di un giro
+      cv.drawPixel(x, y, rgb(p[0], p[1], p[2]));
+    }
+  }
 }
 
 // ============================================================ dispatcher
