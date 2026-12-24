@@ -647,22 +647,29 @@ static void vMessage(uint32_t now) {
   uint32_t t = now - ui.msgStart;
   int n = s.length();
   if (ui.msgAnim == "plane") {
-    // aereo stilizzato fermo a sinistra (x 1..20, y 10..20), cavo di traino, striscione che scorre da destra
+    // Convoglio rigido: tutto è disegnato rispetto a X (muso dell'aereo) e Y (riga alta dello sprite).
+    //   aereo X..X+18 (fusoliera, riga Y+5) | cavo X+19..X+21, riga Y+5 | striscione da X+22, testo da X+24
+    const int len = n * 6 - 1;                 // l'ultima colonna del carattere è vuota
+    const int total = 24 + len + 2;            // muso -> fine striscione
+    const uint32_t pass = (uint32_t)(MW + total) * 1000 / 24;  // un passaggio a 24 px/s
+    // la frase non si taglia mai: la durata chiesta si arrotonda al passaggio intero
+    if (ui.msgUntil) ui.msgUntil = ui.msgStart + (ui.msgUntil - ui.msgStart + pass - 1) / pass * pass;
+    uint32_t p = t % pass;
+    int X = MW - (int)(p * 24 / 1000);         // da 64 fino a -total: a quel punto non resta un pixel
+    int Y = 10 + (int)lroundf(sinf(p * 2 * PI / 2600));  // beccheggio di 1 px, uguale per tutti i pezzi
     for (int r = 0; r < 11; r++)
       for (int k = 0; k < 20; k++) {
-        char p = BANNER_PLANE[r][k];
-        if (p == '.') continue;
-        uint16_t pc = p == 'W' ? rgb24(0xF8FAFC) : p == 'C' ? rgb24(0x0F172A) : p == 'B' ? rgb24(0x38BDF8) : rgb24(0x94A3B8);
-        cv.drawPixel(1 + k, 10 + r, pc);
+        char q = BANNER_PLANE[r][k];
+        if (q == '.') continue;
+        cv.drawPixel(X + k, Y + r, q == 'W' ? rgb(208, 214, 224) : q == 'C' ? rgb(38, 78, 140) : q == 'B' ? rgb24(0x38BDF8) : rgb(128, 142, 164));
       }
-    cv.drawFastHLine(20, 15, 3, rgb24(0x64748B));
-    int w = wB(s);
-    int x = 64 - (int)((uint64_t)t * 24 / 1000 % (41 + w));   // da x = 64 fino a x = 23 - w
-    cv.clip(23, 12, 63, 19);
-    cv.fillRect(x - 2, 12, w + 4, 8, dim565(c, 40));
-    cv.setTextWrap(false);
-    txtB(x, 12, s, c);
-    cv.noClip();
+    cv.drawFastHLine(X + 19, Y + 5, 3, rgb(150, 160, 176));
+    if (X + 22 < MW) {
+      cv.clip(max(0, X + 22), 0, MW - 1, MH - 1);  // le lettere non toccano mai cavo e aereo
+      cv.fillRect(X + 22, Y + 1, len + 4, 9, dim565(c, 40));
+      txtB(X + 24, Y + 2, s, c);
+      cv.noClip();
+    }
   } else if (ui.msgAnim == "heart") {
     float beat = fabsf(sinf(t / 260.0f));
     drawHeart(2, beat > 0.6f ? 11 : 12, dim565(C_RED, 120 + (int)(135 * beat)), 1);
