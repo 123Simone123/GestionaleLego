@@ -183,7 +183,7 @@ void viewsList(std::vector<String>& out) {
 static bool viewUsable(const String& v) {
   Lock l;
   if (v == "watch") return D.watch.on;
-  if (v == "spotify") return !D.sp.configured || isSpotifyActive();
+  if (v == "spotify") return isSpotifyActive();
   if (v == "timer") return ui.timerOn;
   return true;
 }
@@ -304,7 +304,10 @@ void handleCmd(JsonObjectConst c) {
     fetchRequest("all");
   }
   else if (cmd == "savecfg") cfgSave();
-  else if (cmd == "sprefresh") { { Lock l; cfg.spRefresh = c["t"] | ""; } cfgSave(); }
+  else if (cmd == "sprefresh") {
+    String t = c["t"] | "";
+    if (t.length() && t != cfg.spRefresh) { { Lock l; cfg.spRefresh = t; } cfgSave(); }
+  }
 }
 
 // ---------------------------------------------------------------- stato
@@ -384,6 +387,7 @@ String buildState() {
     sp["cfg"] = D.sp.configured; sp["on"] = D.sp.active; sp["play"] = D.sp.playing && D.sp.err == SPERR_NONE; sp["state"] = spotifyStateName(); sp["title"] = D.sp.title;
     sp["artist"] = D.sp.artist; sp["dur"] = D.sp.dur; sp["prog"] = min(D.sp.prog + (D.sp.playing ? millis() - D.sp.at : 0), D.sp.dur ? D.sp.dur : UINT32_MAX);
     sp["img"] = D.sp.img;
+    d["spState"] = !D.sp.configured ? "unconfigured" : D.sp.err == SPERR_AUTH ? "auth_required" : D.sp.err != SPERR_NONE || !D.sp.online ? "reconnecting" : "connected";
     d["fxr"] = D.eurSek;
     JsonObject st = d["stats"].to<JsonObject>();
     st["count"] = D.stats.count;
@@ -578,7 +582,6 @@ void loop() {
   updateBrightness(now);
   flightTick(millis());  // non `now`: cooldown e coda possono partire a giro già iniziato
   spotifyStep(millis());
-  spotifyWanted = ui.view == "spotify";
 
   if (now - tFrame >= 25) {  // ~40 fps
     tFrame = now;

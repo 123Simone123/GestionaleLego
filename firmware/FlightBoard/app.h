@@ -155,6 +155,7 @@ enum SpotifyErr : uint8_t { SPERR_NONE, SPERR_NETWORK, SPERR_RATE, SPERR_SERVER,
 struct SpotifyNow {
   SpotifySubstate state = SPOTIFY_IDLE;
   SpotifyErr err = SPERR_NONE;
+  bool online = false;  // almeno una risposta valida dall'avvio
   char uri[64] = "";  // identifica il brano
   bool configured = false, active = false, playing = false;
   char title[64] = "", artist[48] = "";
@@ -253,7 +254,6 @@ void wsPushFrame(const uint16_t* buf);
 void wsPushAlert(const String& title, const String& body);
 int wsClients();
 void netStartSetup();
-extern volatile bool spotifyWanted;
 extern String ipStr;
 void pushCmd(const String& json);  // thread-safe: comandi elaborati nel loop
 bool popCmd(String& out);

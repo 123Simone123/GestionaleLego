@@ -22,7 +22,6 @@ struct SpiRamAllocator : ArduinoJson::Allocator {
 static SpiRamAllocator spiAlloc;
 
 static volatile uint32_t reqFlags = 0;
-volatile bool spotifyWanted = false;  // impostato dal loop quando la vista Spotify è a schermo
 enum { RQ_ALL = 1, RQ_FLIGHTS = 2, RQ_SP_PLAY = 4, RQ_SP_PAUSE = 8, RQ_SP_NEXT = 16, RQ_SP_PREV = 32, RQ_WATCH = 64 };
 
 void fetchRequest(const char* w) {
@@ -48,6 +47,11 @@ static void setErr(const char* what, int code) {
   snprintf(D.err, sizeof(D.err), "%s HTTP %d", what, code);
 }
 
+// Secondi chiesti dal server con Retry-After nell'ultima risposta 429, 0 se assenti
+static int lastRetryAfter = 0;
+static void noteRetryAfter(HTTPClient& http, int code) { lastRetryAfter = code == 429 ? max(0L, http.header("Retry-After").toInt()) : 0; }
+static const char* RETRY_HDR[] = {"Retry-After"};
+
 // GET JSON con filtro facoltativo. Restituisce il codice HTTP (o <0)
 static int getJson(const String& url, JsonDocument& doc, JsonDocument* filter = nullptr,
                    const char* h1 = nullptr, const String& v1 = "", const char* h2 = nullptr, const String& v2 = "") {
@@ -62,7 +66,9 @@ static int getJson(const String& url, JsonDocument& doc, JsonDocument* filter = 
   http.addHeader("Accept", "application/json");
   if (h1) http.addHeader(h1, v1);
   if (h2) http.addHeader(h2, v2);
+  http.collectHeaders(RETRY_HDR, 1);
   int code = http.GET();
+  noteRetryAfter(http, code);
   if (code == 200) {
     DeserializationError e = filter ? deserializeJson(doc, http.getStream(), DeserializationOption::Filter(*filter))
                                     : deserializeJson(doc, http.getStream());
@@ -100,7 +106,9 @@ static int postForm(const String& url, const String& body, String& resp, const c
   if (!http.begin(cli, url)) return -1;
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   if (auth) http.addHeader("Authorization", auth);
+  http.collectHeaders(RETRY_HDR, 1);
   int code = http.POST(body);
+  noteRetryAfter(http, code);
   resp = http.getString();
   http.end();
   return code;
@@ -523,8 +531,12 @@ static void fetchFx() {
 }
 
 // ---------------------------------------------------------------- Spotify
+// Il refresh token sta in NVS (cfg.spRefresh, mai in GET /api/config); l'access token solo qui in RAM.
 static String spToken;
-static uint32_t spTokenUntil = 0;
+static uint32_t spTokenAt = 0, spTokenLife = 0;  // valido finché millis() - spTokenAt < spTokenLife
+static String spOwner;                           // refresh token a cui appartiene spToken
+static String spRotFrom, spRotTo;                // ultima rotazione, finché non risulta salvata
+static String spDead;                            // credenziali rifiutate: ferme finché l'utente non ricollega
 static uint8_t* jpgBuf = nullptr;
 static JPEGDEC jpeg;
 static const size_t JPG_MAX = 60000;  // oltre questa misura la copertina non si scarica
@@ -574,22 +586,59 @@ static bool decodeCover(size_t len, uint16_t* out) {
   return top >= 40;
 }
 
+// Un singolo intoppo di rete si perdona; al secondo di fila, o subito se è un limite o un problema di accesso,
+// l'errore passa allo stato e lo schermo si libera in silenzio.
+static int spFails = 0;
+static uint32_t spHoldAt = 0, spHoldMs = 0;  // nessuna chiamata a Spotify finché millis() - spHoldAt < spHoldMs
+static bool spHeld() { return spHoldMs && millis() - spHoldAt < spHoldMs; }
+
+static void spFail(SpotifyErr e) {
+  spFails++;
+  spHoldAt = millis();
+  if (e == SPERR_RATE) spHoldMs = 1000UL * (lastRetryAfter > 0 ? min(lastRetryAfter, 300) : 30);
+  else spHoldMs = min(10000UL << min(spFails - 1, 4), 120000UL);  // 10, 20, 40, 80, 120 s
+  if (spFails < 2 && (e == SPERR_NETWORK || e == SPERR_SERVER)) return;
+  Lock l;
+  D.sp.err = e;
+}
+static SpotifyErr spErrOf(int code) {
+  return code == 429 ? SPERR_RATE : code < 0 ? SPERR_NETWORK : code == 401 || code == 403 ? SPERR_AUTH : SPERR_SERVER;
+}
+
+// Rinnova l'access token. Se fallisce ha già registrato l'errore con spFail().
 static bool spRefreshToken(Config& c) {
   String resp;
+  spToken = "";
   String body = "grant_type=refresh_token&refresh_token=" + c.spRefresh + "&client_id=" + c.spClientId;
   int code = postForm("https://accounts.spotify.com/api/token", body, resp);
-  if (code != 200) { setErr("Spotify token", code); spTokenUntil = millis() + 60000; spToken = ""; return false; }
   JsonDocument d;
-  if (deserializeJson(d, resp)) return false;
-  spToken = d["access_token"] | "";
-  spTokenUntil = millis() + ((d["expires_in"] | 3600) - 120) * 1000UL;
+  bool json = !deserializeJson(d, resp);
+  if (code != 200) {
+    String why = json ? d["error"] | "" : "";
+    if (why == "invalid_grant" || why == "invalid_client") {
+      spDead = c.spClientId + "|" + c.spRefresh;
+      spFail(SPERR_AUTH);
+    } else spFail(spErrOf(code) == SPERR_AUTH ? SPERR_SERVER : spErrOf(code));
+    return false;
+  }
+  spToken = json ? d["access_token"] | "" : "";
+  if (!spToken.length()) { spFail(SPERR_SERVER); return false; }
+  spTokenAt = millis();
+  spTokenLife = (uint32_t)max((d["expires_in"] | 3600) - 300, 60) * 1000UL;  // 5 minuti di margine
   String nr = d["refresh_token"] | "";
-  if (nr.length() && nr != c.spRefresh) {
-    // PKCE: il refresh token ruota, va salvato (lo fa il loop principale)
+  if (nr.length() && nr != c.spRefresh) {  // ruotato: lo salva il loop, solo se è cambiato davvero
+    spRotFrom = c.spRefresh;
+    spRotTo = nr;
     c.spRefresh = nr;
     pushCmd("{\"cmd\":\"sprefresh\",\"t\":\"" + nr + "\"}");
   }
-  return spToken.length() > 0;
+  spOwner = c.spRefresh;
+  return true;
+}
+
+// Comando al player con un solo rinnovo e un solo nuovo tentativo se il token è scaduto
+static void spCommand(Config& c, const char* method, const String& url) {
+  if (sendSimple(method, url, spToken) == 401 && spRefreshToken(c)) sendSimple(method, url, spToken);
 }
 
 static bool downloadCover(const char* url, uint16_t* out) {
@@ -636,29 +685,33 @@ static const char* smallestImage(JsonVariantConst imgs) {
   return best;
 }
 
-// Un singolo intoppo di rete si perdona; al secondo di fila, o subito se è un limite o un problema di accesso,
-// l'errore passa allo stato e lo schermo si libera in silenzio.
-static int spFails = 0;
-static void spFail(SpotifyErr e) {
-  spFails++;
-  if (spFails < 2 && (e == SPERR_NETWORK || e == SPERR_SERVER)) return;
-  Lock l;
-  D.sp.err = e;
-}
-
 static void fetchSpotify(Config& c, uint32_t flags) {
+  // token appena ruotato ma non ancora salvato dal loop: vale quello nuovo
+  if (spRotFrom.length() && c.spRefresh == spRotFrom) {
+    c.spRefresh = spRotTo;
+    pushCmd("{\"cmd\":\"sprefresh\",\"t\":\"" + spRotTo + "\"}");
+  } else spRotFrom = "";
   bool configured = c.spClientId.length() && c.spRefresh.length();
-  { Lock l; D.sp.configured = configured; }
-  if (!configured) return;
-  if (!spToken.length() || millis() > spTokenUntil) {
-    if (millis() < spTokenUntil && !spToken.length()) return;  // attesa dopo errore
-    if (!spRefreshToken(c)) { spFail(SPERR_AUTH); return; }
+  {
+    Lock l;
+    D.sp.configured = configured;
+    if (!configured) { D.sp.active = false; D.sp.err = SPERR_NONE; }
   }
+  if (!configured) { spToken = ""; spDead = ""; return; }
+  if (spOwner.length() && spOwner != c.spRefresh) { spToken = ""; spOwner = ""; spHoldMs = 0; spFails = 0; }  // ricollegato
+  if (spDead.length()) {
+    if (spDead == c.spClientId + "|" + c.spRefresh) return;  // serve l'utente
+    spDead = ""; spHoldMs = 0; spFails = 0;
+  }
+  if (spHeld()) return;
+  if ((!spToken.length() || millis() - spTokenAt >= spTokenLife) && !spRefreshToken(c)) return;
+
   const String base = "https://api.spotify.com/v1/me/player";
-  if (flags & RQ_SP_PLAY) sendSimple("PUT", base + "/play", spToken);
-  if (flags & RQ_SP_PAUSE) sendSimple("PUT", base + "/pause", spToken);
-  if (flags & RQ_SP_NEXT) sendSimple("POST", base + "/next", spToken);
-  if (flags & RQ_SP_PREV) sendSimple("POST", base + "/previous", spToken);
+  if (flags & RQ_SP_PLAY) spCommand(c, "PUT", base + "/play");
+  if (flags & RQ_SP_PAUSE) spCommand(c, "PUT", base + "/pause");
+  if (flags & RQ_SP_NEXT) spCommand(c, "POST", base + "/next");
+  if (flags & RQ_SP_PREV) spCommand(c, "POST", base + "/previous");
+  if (!spToken.length()) return;
   if (flags & (RQ_SP_PLAY | RQ_SP_PAUSE | RQ_SP_NEXT | RQ_SP_PREV)) delay(400);
 
   JsonDocument filter;
@@ -671,13 +724,17 @@ static void fetchSpotify(Config& c, uint32_t flags) {
   }
   fi["show"]["name"] = true;
   JsonDocument doc(&spiAlloc);
-  int code = getJson(base + "?additional_types=track,episode", doc, &filter, "Authorization", "Bearer " + spToken);
-  if (code == 401) { spToken = ""; return; }
-  if (code != 204 && code != 200) {
-    spFail(code == 429 ? SPERR_RATE : code == 403 ? SPERR_AUTH : code < 0 ? SPERR_NETWORK : SPERR_SERVER);
-    return;
+  const String url0 = base + "?additional_types=track,episode";
+  int code = getJson(url0, doc, &filter, "Authorization", "Bearer " + spToken);
+  if (code == 401) {  // un solo rinnovo e un solo nuovo tentativo
+    if (!spRefreshToken(c)) return;
+    doc.clear();
+    code = getJson(url0, doc, &filter, "Authorization", "Bearer " + spToken);
+    if (code == 401) spToken = "";
   }
+  if (code != 204 && code != 200) { spFail(spErrOf(code)); return; }
   spFails = 0;
+  spHoldMs = 0;
 
   // Ogni campo ha un valore di riserva: item può mancare (pubblicità, sessione privata)
   JsonObjectConst item = doc["item"].as<JsonObjectConst>();
@@ -705,6 +762,7 @@ static void fetchSpotify(Config& c, uint32_t flags) {
     Lock l;
     SpotifyNow& s = D.sp;
     s.err = SPERR_NONE;
+    s.online = true;
     s.active = active;
     s.playing = active && (doc["is_playing"] | false);
     s.at = millis();
@@ -728,6 +786,12 @@ static void fetchSpotify(Config& c, uint32_t flags) {
   if (ok) { memcpy(D.sp.cover, fresh, sizeof(fresh)); coverUrl = url; failedUrl = ""; }
   else { coverUrl = ""; failedUrl = url; failedAt = millis(); }
   D.sp.hasCover = ok;
+}
+
+// ogni quanto chiedere cosa suona
+static uint32_t spPollMs() {
+  Lock l;
+  return D.sp.state == SPOTIFY_PLAYING ? 4000 : D.sp.state == SPOTIFY_PAUSED_GRACE ? 6000 : 13000;
 }
 
 static void sendNtfy() {
@@ -766,14 +830,13 @@ static void fetchTask(void*) {
     if (flags & RQ_FLIGHTS) tFl = 0;
     if (flags & RQ_WATCH) tWatch = 0;
 
-    bool spShown = listHas(c.views, "spotify") || spotifyWanted;
     if (flags & (RQ_SP_PLAY | RQ_SP_PAUSE | RQ_SP_NEXT | RQ_SP_PREV)) { fetchSpotify(c, flags); tSp = millis(); }
 
     if (first || now - tFl > 8000) { tFl = now; fetchFlights(c); }
     String wcs;
     { Lock l; if (D.watch.on) wcs = D.watch.cs; }
     if (wcs.length() && (first || now - tWatch > 10000)) { tWatch = now; fetchWatch(c, wcs); }
-    if (first || now - tSp > (spShown ? 4000UL : 20000UL)) { tSp = millis(); fetchSpotify(c, 0); }
+    if (first || millis() - tSp >= spPollMs()) { tSp = millis(); fetchSpotify(c, 0); }
     if (first || now - tSl > 30000) { tSl = now; fetchSL(c); }
     if (first || now - tMetar > 600000) { tMetar = now; fetchMetar(c); }
     if (first || now - tWx > 600000) { tWx = now; fetchWeather(c); }
