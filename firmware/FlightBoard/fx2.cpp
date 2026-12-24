@@ -13,82 +13,177 @@ static void heart3(int x, int y, uint16_t c) {
 }
 
 // ================================================================== GATTI
-// Vista frontale: tigrato bianco/marrone e tuxedo su un trespolo davanti alla finestra.
-// Il laser (tocco o trascinamento sull'anteprima) segue il dito e sfuma in 2,5 s;
-// gli occhi verdi si spostano di 1 pixel verso il puntino.
+// Un tigrato e un bianco e nero accucciati di fronte, zampe piegate, sul davanzale di una finestra di notte.
+// Da soli respirano, sbattono gli occhi, muovono la coda e seguono le stelle cadenti con lo sguardo.
+// Il laser (tocco o trascinamento sull'anteprima) segue il dito e sfuma in 2,5 s; poi tornano autonomi.
 static int laserX = 32, laserY = 6;
 static uint32_t laserUntil = 0;
+static bool laserOn = false;
 static int trailX[4], trailY[4], trailN = 0;
 
-static void catTabby(int ex, int ey, bool blink) {
-  const uint16_t B = rgb24(0x8C5832), S = rgb24(0x6B4024), W = rgb24(0xF5F2EE);
-  cv.drawPixel(20, 8, B); cv.drawPixel(20, 9, B); cv.drawPixel(21, 9, B);   // orecchie
-  cv.drawPixel(26, 8, B); cv.drawPixel(26, 9, B); cv.drawPixel(25, 9, B);
-  cv.fillRect(20, 10, 7, 5, B);                                              // testa
-  cv.drawPixel(22, 10, S); cv.drawPixel(24, 10, S); cv.drawPixel(23, 11, S); // striature
-  cv.fillRect(22, 13, 3, 2, W);                                              // musetto
-  cv.fillRect(20, 15, 7, 9, W);                                              // petto e pancia
-  cv.drawFastVLine(20, 15, 9, B); cv.drawFastVLine(26, 15, 9, B);            // spalle
-  cv.drawPixel(20, 18, S); cv.drawPixel(26, 19, S);
-  cv.drawFastHLine(21, 24, 2, W); cv.drawFastHLine(24, 24, 2, W);            // zampette
-  cv.drawPixel(19, 22, B); cv.drawPixel(18, 23, B); cv.drawPixel(18, 24, B); cv.drawPixel(19, 24, B);  // coda
-  if (!blink) { cv.drawPixel(21 + ex, 12 + ey, rgb24(0xBEFF46)); cv.drawPixel(25 + ex, 12 + ey, rgb24(0xBEFF46)); }
+// B pelo, L pelo chiaro, S strisce, W bianco, P rosa, N naso, e E gli occhi (disegnati a parte)
+static const int CAT_W = 19, CAT_H = 18;
+static const char* const CAT_TABBY[CAT_H] = {
+  "....B.........B....",
+  "....BB.......BB....",
+  "...BPBB.....BBPB...",
+  "...BPPBBSBSBBPPB...",
+  "...BBBBBSBSBBBBB...",
+  "..LBBBBBBSBBBBBBL..",
+  "..BBBEEBBBBBEEBBB..",
+  "..SBBEEBBLBBEEBBS..",
+  "..BBBBBWWNWWBBBBB..",
+  "..SSBBWWWSWWWBBSS..",
+  "...BBBWWWWWWWBBB...",
+  "...BBBBWWWWWBBBB...",
+  "..BBSBBLWWWLBBSBB..",
+  ".BBSBBBWWWWWBBBSBB.",
+  ".BSBBBBWWWWWBBBBSB.",
+  "BBSBBLLWWWWWLLBBSBB",
+  "BBBBWWWWLSLWWWWBBBB",
+  ".BBBWWWWWSWWWWWBBB.",
+};
+static const char* const CAT_TUX[CAT_H] = {
+  "...................",
+  "....B.........B....",
+  "...BBB.......BBB...",
+  "...BPBB.....BBPB...",
+  "...BBBBBBBBBBBBB...",
+  "..LBBBBBBBBBBBBBL..",
+  "..BBBEEBBWBBEEBBB..",
+  "..BBBEEBBWBBEEBBB..",
+  "..BBBBBWWNWWBBBBB..",
+  "..LBBBWWWSWWWBBBL..",
+  "...BBBBWWWWWBBBB...",
+  "...LBBBBWWWBBBBL...",
+  "..LBBBBWWWWWBBBBL..",
+  ".LBBBBBWWWWWBBBBBL.",
+  ".BBBBBBWWWWWBBBBBB.",
+  "LBBBBBBBWWWBBBBBBBL",
+  "LBBBWWWWLBLWWWWBBBL",
+  ".BBBWWWWWBWWWWWBBB.",
+};
+struct CatPal { uint32_t B, L, S, W, P, N, iris; };
+static const CatPal TABBY = {0x9A6236, 0xBF8A56, 0x5E3A20, 0xD8D0C4, 0xC47C78, 0xC86E6A, 0x9ED84A};
+static const CatPal TUX = {0x3A405C, 0x626C94, 0x242838, 0xD0D2D8, 0x8A5C6C, 0xC07880, 0xE0B83C};
+
+// Colore steso sopra ciò che c'è già, con trasparenza: ad alpha 0 il pixel resta quello della scena.
+static void blend(int x, int y, uint16_t c, float a) {
+  if (x < 0 || y < 0 || x >= MW || y >= MH) return;
+  cv.drawPixel(x, y, mix565(cv.getPixel(x, y), c, a));
 }
-static void catTux(int ex, int ey, bool blink) {
-  const uint16_t K = rgb24(0x181B24), W = rgb24(0xF5F2EE);
-  cv.drawPixel(35, 8, K); cv.drawPixel(35, 9, K); cv.drawPixel(36, 9, K);
-  cv.drawPixel(41, 8, K); cv.drawPixel(41, 9, K); cv.drawPixel(40, 9, K);
-  cv.fillRect(35, 10, 7, 5, K);
-  cv.drawFastVLine(38, 13, 2, W);                                            // striscia sul naso
-  cv.fillRect(35, 15, 7, 9, K);
-  cv.fillRect(37, 15, 3, 8, W);                                              // pettorina
-  cv.drawFastHLine(36, 24, 2, W); cv.drawFastHLine(39, 24, 2, W);
-  cv.drawPixel(42, 24, K); cv.drawPixel(43, 23, K); cv.drawPixel(44, 22, K); cv.drawPixel(44, 21, K);  // coda
-  if (!blink) { cv.drawPixel(36 + ex, 11 + ey, rgb24(0xBEFF46)); cv.drawPixel(40 + ex, 11 + ey, rgb24(0xBEFF46)); }
+
+// numero stabile tra 0 e 255 per l'evento n
+static uint32_t catRand(uint32_t n) { n = (n ^ 61) ^ (n >> 16); n *= 9; n ^= n >> 4; n *= 0x27d4eb2d; return (n ^ (n >> 15)) & 255; }
+
+static void drawCat(const char* const* art, const CatPal& p, int x0, int y0, int gx, int gy, float lid, float breath) {
+  for (int y = 0; y < CAT_H; y++)
+    for (int x = 0; x < CAT_W; x++) {
+      char q = art[y][x];
+      if (q == '.') continue;
+      uint32_t c = q == 'L' ? p.L : q == 'S' ? p.S : q == 'W' ? p.W : q == 'P' ? p.P : q == 'N' ? p.N : p.B;
+      // luce della luna dall'alto: il corpo sfuma appena verso il basso
+      cv.drawPixel(x0 + x, y0 + y, dim565(rgb24(c), 255 - max(0, y - 10) * 6));
+    }
+  // respiro: i fianchi si allargano di un pixel in modo graduale
+  for (int y = 12; y < 15; y++) {
+    int e = 0;
+    while (art[y][e] == '.') e++;
+    blend(x0 + e - 1, y0 + y, rgb24(p.B), breath);
+    blend(x0 + CAT_W - e, y0 + y, rgb24(p.B), breath);
+  }
+  // occhi 2x2: iride e pupilla che si sposta verso il punto guardato
+  for (int ex : {5, 12}) {
+    int px = gx > 0 ? 1 : gx < 0 ? 0 : (ex == 5 ? 1 : 0);  // a riposo le pupille stanno verso il naso
+    for (int y = 0; y < 2; y++)
+      for (int x = 0; x < 2; x++) {
+        bool pupil = x == px && (gy == 0 || y == (gy > 0 ? 1 : 0));
+        uint16_t c = pupil ? rgb(14, 16, 22) : rgb24(p.iris);
+        bool closed = lid > (y ? 0.75f : 0.25f);  // la palpebra scende dall'alto
+        cv.drawPixel(x0 + ex + x, y0 + 6 + y, closed ? rgb24(y ? p.S : p.B) : c);
+      }
+  }
+}
+
+static float blinkLid(uint32_t now, uint32_t every, uint32_t shift) {
+  uint32_t t = (now + shift) % every;
+  return t < 90 ? t / 90.0f : t < 170 ? 1 : t < 260 ? 1 - (t - 170) / 90.0f : 0;
 }
 
 static void fxCats(uint32_t now) {
-  float t = tsec(now);
-  cv.fillScreen(rgb24(0x0A0E1E));
-  cv.drawFastVLine(31, 0, 22, rgb24(0x182238));                              // montante della finestra
-  static const uint8_t ST[][2] = {{4, 3}, {11, 6}, {7, 14}, {16, 2}, {27, 4}, {45, 12}, {58, 9}, {61, 3}, {53, 15}, {2, 9}, {14, 11}, {38, 2}};
-  for (int i = 0; i < 12; i++) {
-    float v = 0.5f + 0.5f * sinf(t * 1.6f + i * 2.3f);
-    cv.drawPixel(ST[i][0], ST[i][1], dim565(rgb24(0xDCE6FF), (uint8_t)(70 + v * 185)));
+  const float t = tsec(now);
+  // cielo
+  for (int y = 0; y < 26; y++) cv.drawFastHLine(0, y, MW, mix565(rgb24(0x080C1C), rgb24(0x1C2446), y / 25.0f));
+  static const uint8_t ST[][2] = {{4, 4}, {9, 10}, {5, 17}, {15, 2}, {22, 5}, {27, 2}, {29, 12}, {33, 6}, {38, 3}, {45, 5}, {51, 2}, {61, 14}, {59, 20}, {34, 17}, {3, 22}, {12, 6}};
+  for (int i = 0; i < 16; i++) {
+    float v = 0.5f + 0.5f * sinf(t * (0.9f + (i % 5) * 0.22f) + i * 2.3f);
+    blend(ST[i][0], ST[i][1], i % 4 == 1 ? rgb24(0xFFE2B0) : rgb24(0xC8D6FF), 0.2f + 0.7f * v * v);
   }
-  // mezzaluna
-  const uint16_t M = rgb24(0xFFE047);
-  cv.drawFastHLine(50, 4, 2, M); cv.drawPixel(49, 5, M); cv.drawPixel(50, 5, M);
-  cv.drawFastVLine(49, 6, 2, M); cv.drawPixel(50, 6, M); cv.drawPixel(50, 7, M);
-  cv.drawPixel(50, 8, M); cv.drawFastHLine(50, 9, 3, M);
-  // trespolo ovale con piedistallo
-  cv.fillRoundRect(18, 22, 28, 7, 3, rgb24(0xDFC79E));
-  cv.drawFastHLine(20, 22, 24, rgb24(0xF2E2C4));
-  cv.drawFastHLine(20, 28, 24, rgb24(0x9C7E54));
-  cv.fillRect(29, 29, 6, 2, rgb24(0x9C7E54));
-  // laser: alpha 1 mentre trascini, poi sfuma in 2,5 s
-  int32_t left = (int32_t)(laserUntil - now);
-  float a = left > 0 ? constrain(left / 2500.0f, 0.0f, 1.0f) : 0;
-  int ex1 = 0, ey1 = 0, ex2 = 0, ey2 = 0;
-  if (a > 0) {
-    ex1 = sgn(laserX - 23); ey1 = sgn(laserY - 12);
-    ex2 = sgn(laserX - 38); ey2 = sgn(laserY - 11);
-  }
-  bool b1 = now % 3500 < 140, b2 = (now + 1700) % 3700 < 140;
-  catTabby(ex1, ey1, b1);
-  catTux(ex2, ey2, b2);
-  // micro-cuori
+  // falce di luna: disco meno un disco spostato
+  for (int y = 2; y < 9; y++)
+    for (int x = 55; x < 62; x++) {
+      int dx = x - 58, dy = y - 5, ex = x - 60, ey = y - 4;
+      if (dx * dx + dy * dy <= 10 && ex * ex + ey * ey > 8) cv.drawPixel(x, y, rgb24(0xE8D9A0));
+    }
+  // una stella cadente ogni tanto, in un punto sempre diverso
+  const uint32_t EVERY = 9000, n = now / EVERY, start = 1500 + catRand(n) * 20;
+  const int32_t st = (int32_t)(now % EVERY) - (int32_t)start;
+  const bool dirL = catRand(n + 77) & 1;
+  const float sx = 12 + catRand(n + 31) * 40 / 255.0f, sp = constrain(st / 900.0f, 0.0f, 1.0f);
+  const float hx = sx + (dirL ? -1 : 1) * sp * 24, hy = 1 + sp * 9;
+  if (st >= 0 && st < 900)
+    for (int k = 0; k < 7; k++)
+      blend((int)roundf(hx - (dirL ? -k : k)), (int)roundf(hy - k * 0.375f), rgb24(0xE6ECFF), (1 - k / 7.0f) * sinf(sp * PI));
+  // telaio e davanzale beige
+  const uint16_t FR = rgb24(0x3A2E28);
+  cv.drawFastHLine(0, 0, MW, FR); cv.drawFastVLine(0, 0, 26, FR); cv.drawFastVLine(MW - 1, 0, 26, FR);
+  cv.drawFastVLine(31, 0, 26, rgb24(0x2C2524));
+  static const uint32_t SILL[6] = {0xDCC8A0, 0xCDB68A, 0xC6AE82, 0xBCA478, 0x9A8258, 0x5E4C34};
+  for (int y = 0; y < 6; y++) cv.drawFastHLine(0, 26 + y, MW, rgb24(SILL[y]));
+  // ombre morbide sotto i gatti
+  for (int c : {17, 46})
+    for (int x = -11; x <= 11; x++) {
+      float a = 1 - x * x / 132.0f;
+      blend(c + x, 26, rgb24(0x3A2E22), a * 0.75f);
+      blend(c + x, 27, rgb24(0x3A2E22), a * 0.35f);
+    }
+
+  // dove guardano: laser, poi stella cadente, poi pensieri loro
+  const int32_t left = (int32_t)(laserUntil - now);
+  if (left <= 0) laserOn = false;
+  const float a = laserOn ? constrain(left / 2500.0f, 0.0f, 1.0f) : 0;
+  int gx[2], gy[2];
   for (int i = 0; i < 2; i++) {
-    float p = fmodf(t * 0.25f + i * 0.5f, 1.0f);
-    int x = (i ? 37 : 23) + (int)roundf(sinf(t * 2 + i) * 1.2f), y = 7 - (int)(p * 7);
-    heart3(x, y, dim565(rgb24(0xFF4D79), (uint8_t)(255 * (1 - p))));
+    const int cx = i ? 46 : 17, cy = 15;
+    int tx = cx, ty = cy;
+    if (a > 0) { tx = laserX; ty = laserY; }
+    else if (st >= 0 && st < 1500) { tx = (int)hx; ty = (int)hy; }
+    else {
+      uint32_t m = catRand((now + i * 1300) / 2800 * 2 + i);
+      if (m < 60) ty = 2; else if (m < 100) { tx = cx - 12; ty = 3; } else if (m < 140) { tx = cx + 12; ty = 3; }
+      else if (m < 165) tx = i ? 17 : 46;  // si guardano
+    }
+    gx[i] = abs(tx - cx) <= 3 ? 0 : sgn(tx - cx);
+    gy[i] = abs(ty - cy) <= 3 ? 0 : sgn(ty - cy);
   }
+  const float b1 = 0.5f + 0.5f * sinf(t * 1.7f), b2 = 0.5f + 0.5f * sinf(t * 1.45f + 2);
+  drawCat(CAT_TABBY, TABBY, 8, 8, gx[0], gy[0], blinkLid(now, 4300, 0), b1 * 0.7f);
+  drawCat(CAT_TUX, TUX, 37, 8, gx[1], gy[1], blinkLid(now, 5100, 1900), b2 * 0.7f);
+  // code che pendono dal davanzale, la punta ondeggia
+  for (int k = 0; k < 6; k++) {
+    float w = sinf(t * 1.3f - k * 0.35f) * k * 0.4f, v = sinf(t * 1.1f + 1.5f - k * 0.35f) * k * 0.4f;
+    int x1 = 27 + (int)roundf(min(k, 2) + w), x2 = 56 + (int)roundf(min(k, 2) + v);
+    cv.drawFastHLine(x1, 25 + k, 2, rgb24(k % 2 ? TABBY.S : TABBY.B));
+    cv.drawFastHLine(x2, 25 + k, 2, rgb24(k == 5 ? TUX.W : TUX.B));
+  }
+
+  // Laser steso in trasparenza sulla scena appena ridisegnata: sfumando ritorna il pixel di sotto, mai il nero
   if (a > 0) {
-    for (int k = 1; k < trailN; k++) cv.drawPixel(trailX[k], trailY[k], dim565(rgb24(0x6E1426), (uint8_t)(a * (220 - k * 50))));
-    uint16_t halo = dim565(rgb24(0x6E1426), (uint8_t)(a * 255));
-    cv.drawPixel(laserX - 1, laserY, halo); cv.drawPixel(laserX + 1, laserY, halo);
-    cv.drawPixel(laserX, laserY - 1, halo); cv.drawPixel(laserX, laserY + 1, halo);
-    cv.drawPixel(laserX, laserY, dim565(rgb24(0xFF2A4B), (uint8_t)(a * 255)));
+    const uint16_t H = rgb24(0xC01E3A);
+    for (int k = 1; k < trailN; k++) blend(trailX[k], trailY[k], H, a * (0.75f - k * 0.18f));
+    blend(laserX - 1, laserY, H, a * 0.6f); blend(laserX + 1, laserY, H, a * 0.6f);
+    blend(laserX, laserY - 1, H, a * 0.6f); blend(laserX, laserY + 1, H, a * 0.6f);
+    blend(laserX, laserY, rgb24(0xFF4460), a);
   }
 }
 
@@ -398,11 +493,11 @@ bool fx2Tap(const String& n, int x, int y) {
   uint32_t now = millis();
   x = constrain(x, 0, MW - 1); y = constrain(y, 0, MH - 1);
   if (n == "cats") {
-    if ((int32_t)(laserUntil - now) <= 0) trailN = 0;
+    if (!laserOn || (int32_t)(laserUntil - now) <= 0) trailN = 0;
     for (int k = 3; k > 0; k--) { trailX[k] = trailX[k - 1]; trailY[k] = trailY[k - 1]; }
     trailX[0] = x; trailY[0] = y;
     if (trailN < 4) trailN++;
-    laserX = x; laserY = y; laserUntil = now + 2500;
+    laserX = x; laserY = y; laserUntil = now + 2500; laserOn = true;
     return true;
   }
   if (n == "koi") {
