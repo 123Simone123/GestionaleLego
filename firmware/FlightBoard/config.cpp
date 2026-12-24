@@ -14,7 +14,7 @@ void cfgToJson(JsonObject o, bool secrets) {
   o["nightMode"] = cfg.nightMode; o["autoRotate"] = cfg.autoRotate; o["rotate180"] = cfg.rotate180; o["tap"] = cfg.tap;
   o["metarIds"] = cfg.metarIds; o["fidsAirport"] = cfg.fidsAirport;
   o["slSiteId"] = cfg.slSiteId; o["slSiteName"] = cfg.slSiteName; o["spClientId"] = cfg.spClientId;
-  o["tz"] = cfg.tz; o["views"] = cfg.views; o["dwell"] = cfg.dwell; o["autoCycle"] = cfg.autoCycle;
+  o["tz"] = cfg.tz; o["views"] = cfg.views; o["dwell"] = cfg.dwell; o["flightCardSec"] = cfg.flightCardSec; o["autoCycle"] = cfg.autoCycle;
   o["ntfyTopic"] = cfg.ntfyTopic; o["alertEmergency"] = cfg.alertEmergency; o["alertRare"] = cfg.alertRare;
   o["alertFav"] = cfg.alertFav; o["fx"] = cfg.fx; o["lavaPal"] = cfg.lavaPal;
   o["mqttOn"] = cfg.mqttOn; o["mqttHost"] = cfg.mqttHost; o["mqttPort"] = cfg.mqttPort;
@@ -69,7 +69,7 @@ bool cfgFromJson(JsonObjectConst o) {
   data |= setIf(o, "slSiteId", cfg.slSiteId); setIf(o, "slSiteName", cfg.slSiteName);
   data |= setIf(o, "spClientId", cfg.spClientId); data |= setIf(o, "spRefresh", cfg.spRefresh);
   if (setIf(o, "tz", cfg.tz)) configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
-  setIf(o, "views", cfg.views); setIf(o, "dwell", cfg.dwell); setIf(o, "autoCycle", cfg.autoCycle);
+  setIf(o, "views", cfg.views); setIf(o, "dwell", cfg.dwell); setIf(o, "flightCardSec", cfg.flightCardSec); setIf(o, "autoCycle", cfg.autoCycle);
   setIf(o, "ntfyTopic", cfg.ntfyTopic); setIf(o, "alertEmergency", cfg.alertEmergency);
   setIf(o, "alertRare", cfg.alertRare); setIf(o, "alertFav", cfg.alertFav);
   setIf(o, "fx", cfg.fx); setIf(o, "lavaPal", cfg.lavaPal);
@@ -80,6 +80,7 @@ bool cfgFromJson(JsonObjectConst o) {
   setArr(o, "schedule", cfg.schedule); setArr(o, "countdowns", cfg.countdowns); setArr(o, "msgs", cfg.msgs);
   cfg.bri = constrain(cfg.bri, 1, 100);
   cfg.dwell = constrain(cfg.dwell, 4, 600);
+  cfg.flightCardSec = constrain(cfg.flightCardSec, 15, 300);
   cfg.radiusKm = constrain(cfg.radiusKm, 1, 50);
   return data;
 }

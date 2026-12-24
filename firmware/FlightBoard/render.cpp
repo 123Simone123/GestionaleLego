@@ -121,11 +121,29 @@ const Flight* pickFlight(const std::vector<Flight>& fl) {
 }
 
 // ============================================================== viste
+// Scheda volo a 3 righe: y 2..8 (5x7), y 13..19 (5x7), y 24..28 (TomThumb 3x5).
+static const int RADAR_Y1 = 2, RADAR_Y2 = 13, RADAR_Y3 = 24;
+static const int RADAR_SPEED = 14;  // px/s, solo per le righe che non entrano
+
+// colore compagnia schiarito quanto basta per vedersi sui LED (molti blu di livrea sono quasi neri)
+static uint16_t airlineAccent(const char* op) {
+  uint32_t c = airlineColor(op, false);
+  int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+  int m = max(r, max(g, b));
+  if (m > 0 && m < 200) { r = r * 200 / m; g = g * 200 / m; b = b * 200 / m; }
+  return rgb(r, g, b);
+}
+
 static void vRadar(uint32_t now) {
-  std::vector<Flight> fl;
-  { Lock l; fl = D.flights; }
-  const Flight* f = pickFlight(fl);
-  if (!f) {
+  Flight sel;
+  bool have = activeFlightSnapshot(sel);
+  if (!have) {
+    std::vector<Flight> fl;
+    { Lock l; fl = D.flights; }
+    const Flight* p = pickFlight(fl);
+    if (p) { sel = *p; have = true; }
+  }
+  if (!have) {
     // spazzata radar vuota
     int cx = 52, cy = 16;
     cv.drawCircle(cx, cy, 10, C_DGREY);
@@ -137,21 +155,52 @@ static void vRadar(uint32_t now) {
     txtS(1, 22, String(cfg.radiusKm) + "KM RADIUS", C_GREY);
     return;
   }
-  drawLogo(0, 0, f->op);
-  marquee(15, 63, 0, f->disp, C_WHITE, true, now);
-  String rt = f->from[0] ? String(f->from) + ">" + f->to : String(f->type);
-  txtS(0, 9, rt, C_CYAN);
-  txtSR(63, 9, String(f->dist, 1) + "KM", C_WHITE);
-  String info = f->ground ? String("ON GROUND - ") + f->gs + " KT" : thousands(f->alt) + " FT - " + f->gs + " KT";
-  info += String(" - ") + f->type + " - ";
-  marquee(0, 56, 16, info, C_AMBER, true, now, 20);
-  arrowUpDown(58, 16, f->vr);
-  txtS(0, 26, f->reg[0] ? f->reg : f->hex, C_GREY);
-  txtSR(63, 26, String(cardinal(f->brg)), C_AMBER);
-  if (!strcmp(f->sq, "7700") || !strcmp(f->sq, "7600") || !strcmp(f->sq, "7500")) {
-    if ((now / 400) % 2) cv.drawRect(0, 0, MW, MH, C_RED);
-    txtSR(48, 26, f->sq, C_RED);
+  const Flight* f = &sel;
+  const uint16_t SOFT = rgb(165, 165, 180);
+  bool emergency = !strcmp(f->sq, "7700") || !strcmp(f->sq, "7600") || !strcmp(f->sq, "7500");
+
+  // riga 1: numero volo (grande) + modello (piccolo, a destra, allineato in basso)
+  String type = f->type;
+  uint16_t typeCol = SOFT;
+  if (emergency && (now / 1200) % 2) { type = f->sq; typeCol = C_RED; }
+  int x1 = 63;
+  if (type.length()) { txtSR(63, RADAR_Y1 + 2, type, typeCol); x1 = 63 - wS(type); }
+  marquee(0, x1, RADAR_Y1, f->disp[0] ? f->disp : f->hex, rgb(215, 215, 225), true, now, RADAR_SPEED);
+
+  // riga 2: aereo con i colori della compagnia + rotta
+  drawLogo(0, RADAR_Y2, f->op);
+  if (f->from[0] && f->to[0]) {
+    String from = f->from, to = f->to;
+    if (wB(from) + 6 + wB(to) - 1 <= 64 - 16) {
+      txtB(16, RADAR_Y2, from, C_CYAN);
+      txtB(16 + wB(from), RADAR_Y2, "\x1A", airlineAccent(f->op));  // freccia del font cp437
+      txtB(16 + wB(from) + 6, RADAR_Y2, to, C_CYAN);
+    } else {
+      marquee(16, 63, RADAR_Y2, from + "\x1A" + to, C_CYAN, true, now, RADAR_SPEED);
+    }
+  } else {
+    // rotta sconosciuta: immatricolazione
+    marquee(16, 63, RADAR_Y2, f->reg[0] ? f->reg : f->hex, SOFT, true, now, RADAR_SPEED);
   }
+
+  // riga 3: quota (piedi arrotondati sotto 10.000, poi livello di volo), velocità, distanza
+  String alt;
+  if (f->ground) alt = "GND";
+  else if (f->alt < 9950) alt = String(max(0, (f->alt + 50) / 100 * 100)) + "FT";
+  else alt = "FL" + String((f->alt + 50) / 100);
+  String gs = String(f->gs) + "KT";
+  String dist = f->dist < 1 ? String("<1KM") : String((int)roundf(f->dist)) + "KM";
+  uint16_t altCol = altColor(f->alt, f->ground);
+  int wa = wS(alt) - 1, wg = wS(gs) - 1, wd = wS(dist) - 1;
+  if (wa + wg + wd + 6 <= 64) {
+    txtS(0, RADAR_Y3, alt, altCol);
+    txtS(wa + (64 - wa - wg - wd) / 2, RADAR_Y3, gs, SOFT);
+    txtS(64 - wd, RADAR_Y3, dist, C_AMBER);
+  } else {
+    marquee(0, 63, RADAR_Y3, alt + " " + gs + " " + dist, altCol, false, now, RADAR_SPEED);
+  }
+
+  if (emergency && (now / 400) % 2) cv.drawRect(0, 0, MW, MH, C_RED);
 }
 
 static void vMap(uint32_t now) {

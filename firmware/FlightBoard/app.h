@@ -92,6 +92,7 @@ struct Config {
   String tz = "CET-1CEST,M3.5.0,M10.5.0/3";
   String views = "radar,map,metar,clock,sl,spotify";
   int dwell = 12;
+  int flightCardSec = 90;    // durata della scheda volo automatica, secondi (15..300)
   bool autoCycle = true;
   String schedule = "[]";    // [{"d":"12345","s":"07:00","e":"08:30","v":"sl,clock"}], v: elenco viste | night | off
   String countdowns = "[]";  // [{"n":"LEFT SEAT","t":1767225600,"i":"plane"}]
@@ -207,6 +208,12 @@ struct UiState {
 extern UiState ui;
 
 // ------------------------------------------------------------------- API
+// Scheda volo automatica (FlightBoard.ino). Da usare solo dal loop (core 1).
+bool hasActiveFlight();               // una scheda volo è in corso
+int getActiveFlightDurationSec();     // durata totale della scheda in corso, 0 se non ce n'è
+void onFlightDismissed();             // chiude la scheda e rilascia lo schermo (si può richiamare più volte)
+bool activeFlightSnapshot(Flight& out);  // copia aggiornata del volo in scheda
+
 // net.cpp
 void netBegin();
 void netLoop();

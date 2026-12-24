@@ -18,6 +18,64 @@ SemaphoreHandle_t mux;
 
 static uint32_t rebootAt = 0, saveAt = 0;
 
+// --------------------------------------------------- scheda volo automatica
+// Stato usato solo dal loop (core 1); da D.flights (core 0) si copia sempre sotto mutex.
+static Flight cardFlight;
+static int cardSec = 0;
+
+bool hasActiveFlight() {
+  return cardSec > 0 && ui.interruptView == "radar" && (int32_t)(ui.interruptUntil - millis()) > 0;
+}
+
+int getActiveFlightDurationSec() { return hasActiveFlight() ? cardSec : 0; }
+
+void onFlightDismissed() {
+  if (!cardSec) return;
+  cardSec = 0;
+  ui.interruptView = "";
+  if (ui.focusUntil) { ui.focusHex[0] = 0; ui.focusUntil = 0; }  // non tocca un volo scelto dall'app
+  ui.viewSince = millis();  // la vista che torna sotto riparte con il suo tempo pieno
+}
+
+static void startFlightCard(const char* hex) {
+  Flight f;
+  bool found = false;
+  {
+    Lock l;
+    for (auto& x : D.flights) if (!strcmp(x.hex, hex)) { f = x; found = true; break; }
+  }
+  if (!found) return;
+  uint32_t now = millis();
+  cardFlight = f;
+  cardSec = cfg.flightCardSec;
+  uint32_t until = now + (uint32_t)cardSec * 1000UL;
+  strlcpy(ui.focusHex, hex, sizeof(ui.focusHex));
+  ui.focusUntil = until;
+  ui.interruptView = "radar";
+  ui.interruptUntil = until;
+  ui.wakeUntil = until;
+}
+
+// Dati freschi finché l'aereo è nel raggio; se esce restano gli ultimi noti fino a fine scheda.
+bool activeFlightSnapshot(Flight& out) {
+  if (!hasActiveFlight()) return false;
+  {
+    Lock l;
+    for (auto& x : D.flights) {
+      if (strcmp(x.hex, cardFlight.hex)) continue;
+      Flight prev = cardFlight;
+      cardFlight = x;
+      if (!x.from[0] && !strcmp(prev.cs, x.cs)) {  // la rotta può mancare per un ciclo di fetch
+        strlcpy(cardFlight.from, prev.from, sizeof(cardFlight.from));
+        strlcpy(cardFlight.to, prev.to, sizeof(cardFlight.to));
+      }
+      break;
+    }
+  }
+  out = cardFlight;
+  return true;
+}
+
 // ---------------------------------------------------------------- viste
 void viewsList(std::vector<String>& out) {
   out.clear();
@@ -43,6 +101,7 @@ static bool viewUsable(const String& v) {
 }
 
 void setView(const String& v, bool pin) {
+  onFlightDismissed();
   ui.view = v;
   ui.viewSince = millis();
   ui.pinned = pin;
@@ -94,15 +153,9 @@ void handleCmd(JsonObjectConst c) {
       showMessage(c["text"] | "", parseHexColor(c["color"] | "#FFAA00", 0xFFAA00), c["anim"] | "scroll", c["dur"] | 20);
     }
   }
-  else if (cmd == "restore") { ui.msgOn = false; ui.interruptView = ""; ui.focusHex[0] = 0; }
+  else if (cmd == "restore") { onFlightDismissed(); ui.msgOn = false; ui.interruptView = ""; ui.focusHex[0] = 0; }
   else if (cmd == "focus") { strlcpy(ui.focusHex, c["hex"] | "", sizeof(ui.focusHex)); ui.focusUntil = 0; setView("radar", true); }
-  else if (cmd == "alertfocus") {
-    strlcpy(ui.focusHex, c["hex"] | "", sizeof(ui.focusHex));
-    ui.focusUntil = now + 25000;
-    ui.interruptView = "radar";
-    ui.interruptUntil = now + 25000;
-    ui.wakeUntil = now + 25000;
-  }
+  else if (cmd == "alertfocus") startFlightCard(c["hex"] | "");
   else if (cmd == "alert") wsPushAlert(c["title"] | "", c["body"] | "");
   else if (cmd == "watch") {
     String cs = upper(c["cs"] | "");
@@ -287,7 +340,8 @@ static void evalSchedule() {
       break;
     }
   }
-  if (views != ui.schedViews) {
+  // con una scheda volo in corso il cambio di fascia aspetta la sua fine (si ricontrolla ogni 10 s)
+  if (views != ui.schedViews && !hasActiveFlight()) {
     ui.schedViews = views;
     if (views.length() && !ui.pinned) { std::vector<String> vs; viewsList(vs); setView(vs[0], false); }
   }
@@ -351,9 +405,10 @@ static void updateBrightness(uint32_t now) {
 
 static void autoCycle(uint32_t now) {
   if (ui.msgOn && ui.msgUntil && (int32_t)(now - ui.msgUntil) > 0) ui.msgOn = false;
+  if (!hasActiveFlight()) onFlightDismissed();  // scheda scaduta: rilascia lo schermo
   if (ui.interruptView.length() && (int32_t)(now - ui.interruptUntil) > 0) ui.interruptView = "";
   if (ui.focusUntil && (int32_t)(now - ui.focusUntil) > 0) { ui.focusHex[0] = 0; ui.focusUntil = 0; }
-  if (!cfg.autoCycle || ui.pinned || ui.msgOn || ui.game.length()) return;
+  if (!cfg.autoCycle || ui.pinned || ui.msgOn || ui.game.length() || hasActiveFlight()) return;
   if (now - ui.viewSince > (uint32_t)cfg.dwell * 1000UL) {
     std::vector<String> vs;
     viewsList(vs);
