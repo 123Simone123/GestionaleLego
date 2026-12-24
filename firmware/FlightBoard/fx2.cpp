@@ -468,62 +468,122 @@ static void fxKoi(uint32_t now) {
 }
 
 // =============================================================== MEDUSE
-struct Jelly { float x, y, ph, sp; uint16_t col; };
-static Jelly jel[4];
+// Nuoto a due tempi: contrazione rapida che spinge, poi campana che si riapre e lunga planata.
+// Ogni medusa ha 5 tentacoli da 7 nodi (Verlet, passo fisso di 25 ms, 3 giri di vincoli).
+static const int JEL_N = 3, TEN_N = 5, TEN_K = 7, TEN_ITER = 3;
+static const float TEN_SEG = 1.45f;
+struct Jelly { float x, y, vy, ph, sp, size; uint32_t col; float tx[TEN_N][TEN_K], ty[TEN_N][TEN_K], ox[TEN_N][TEN_K], oy[TEN_N][TEN_K]; };
+static Jelly jel[JEL_N];
 static bool jelInit = false;
 static uint32_t jelLast = 0;
+static float jelRest = 0;
 struct Plank { float x, y; };
-static Plank plank[22];
+static Plank plank[27];
+
+static float jelSqueeze(float ph) {  // 0 aperta .. 1 stretta
+  if (ph < 0.2f) return lsin(ph / 0.2f * PI / 2);
+  float k = (ph - 0.2f) / 0.8f;
+  return (1 - k) * (1 - k) * (1 - k * 0.5f);
+}
+static void jelAnchor(const Jelly& j, int k, float c, float& ax, float& ay) {
+  float a = j.size * (1 - 0.30f * c);
+  ax = j.x + (k - (TEN_N - 1) / 2.0f) * a * 0.42f;
+  ay = j.y + 0.5f;
+}
+static void jelHang(Jelly& j) {  // tentacoli distesi sotto la campana, fermi
+  for (int k = 0; k < TEN_N; k++) {
+    float ax, ay;
+    jelAnchor(j, k, 0, ax, ay);
+    for (int s = 0; s < TEN_K; s++) { j.tx[k][s] = j.ox[k][s] = ax; j.ty[k][s] = j.oy[k][s] = ay + s * TEN_SEG; }
+  }
+}
+
+static void jelStep(Jelly& j, int i, uint32_t now, float dt) {
+  j.ph += dt * j.sp;
+  if (j.ph >= 1) j.ph -= 1;
+  const float c = jelSqueeze(j.ph);
+  if (j.ph < 0.2f) j.vy -= 46 * dt;             // spinta
+  j.vy += (1.1f - j.vy) * dt * 1.25f;            // l'acqua frena, poi affonda piano
+  j.y += j.vy * dt;
+  j.x += lsin(turn(now, 13000 + i * 2900) + i * 1.7f) * dt * 1.6f;
+  j.x = constrain(j.x, 6.0f, 57.0f);
+  if (j.y < -14) { j.y = MH + 5; j.vy = -2; jelHang(j); }
+  else if (j.y > MH + 8) { j.y = MH + 5; j.vy = -4; }
+  const float drift = lsin(turn(now, 4700) + i * 2.0f) * 5;
+  for (int k = 0; k < TEN_N; k++) {
+    for (int s = 1; s < TEN_K; s++) {
+      float vx = (j.tx[k][s] - j.ox[k][s]) * 0.90f, vy = (j.ty[k][s] - j.oy[k][s]) * 0.90f;
+      j.ox[k][s] = j.tx[k][s]; j.oy[k][s] = j.ty[k][s];
+      j.tx[k][s] += vx + (drift + (k - 2) * 1.2f) * dt * dt * s;
+      j.ty[k][s] += vy + 16 * dt * dt;
+    }
+    jelAnchor(j, k, c, j.tx[k][0], j.ty[k][0]);
+    for (int n = 0; n < TEN_ITER; n++)
+      for (int s = 1; s < TEN_K; s++) {
+        float dx = j.tx[k][s] - j.tx[k][s - 1], dy = j.ty[k][s] - j.ty[k][s - 1];
+        float l = sqrtf(dx * dx + dy * dy) + 0.0001f, e = (l - TEN_SEG) / l;
+        if (s == 1) { j.tx[k][s] -= dx * e; j.ty[k][s] -= dy * e; }
+        else { j.tx[k][s] -= dx * e * 0.5f; j.ty[k][s] -= dy * e * 0.5f; j.tx[k][s - 1] += dx * e * 0.5f; j.ty[k][s - 1] += dy * e * 0.5f; }
+      }
+    // rete di sicurezza: un nodo finito lontano (o NaN) rimette a posto tutta la medusa
+    float far = fabsf(j.tx[k][TEN_K - 1] - j.x) + fabsf(j.ty[k][TEN_K - 1] - j.y);
+    if (!(far < 30)) { jelHang(j); return; }
+  }
+}
 
 static void fxJelly(uint32_t now) {
-  float t = tsec(now);
-  float dt = jelLast ? constrain((now - jelLast) / 1000.0f, 0.0f, 0.1f) : 0.03f;
+  float dt = jelLast ? min((now - jelLast) / 1000.0f, 0.05f) : 0.025f;  // al massimo 50 ms
   jelLast = now;
   if (!jelInit) {
     jelInit = true;
-    const uint16_t cols[4] = {rgb(230, 70, 230), rgb(70, 120, 255), rgb(40, 225, 225), rgb(50, 230, 120)};
-    for (int i = 0; i < 4; i++) jel[i] = {8.0f + i * 15 + random(5), (float)(i * 9 % 30) - 4, random(100) / 100.0f, 0.38f + random(15) / 100.0f, cols[i]};
-    for (auto& p : plank) { p.x = random(MW); p.y = random(MH); }
+    static const uint32_t COL[JEL_N] = {0x62D2DE, 0xA98CF0, 0x56C8AE};
+    for (int i = 0; i < JEL_N; i++) {
+      jel[i].x = 12 + i * 20; jel[i].y = 10 + (i * 9) % 20; jel[i].vy = 0;
+      jel[i].ph = i * 0.37f; jel[i].sp = 0.30f + i * 0.035f; jel[i].size = 5.4f - i * 0.6f; jel[i].col = COL[i];
+      jelHang(jel[i]);
+    }
+    for (int i = 0; i < 27; i++) { plank[i].x = random(MW * 10) / 10.0f; plank[i].y = random(MH * 10) / 10.0f; }
   }
-  cv.fillScreen(rgb(2, 3, 12));
-  for (int y = 20; y < MH; y++) cv.drawFastHLine(0, y, MW, rgb(2, 4, 14 + (y - 20)));
-  for (int i = 0; i < 22; i++) {
+  jelRest += dt;
+  while (jelRest >= 0.025f) {
+    jelRest -= 0.025f;
+    for (int i = 0; i < JEL_N; i++) jelStep(jel[i], i, now, 0.025f);
+  }
+  // abisso
+  for (int y = 0; y < MH; y++) cv.drawFastHLine(0, y, MW, mix565(rgb(10, 20, 62), rgb(4, 5, 26), y / 31.0f));
+  // plancton su tre profondità: più lontano, più lento e più fioco
+  for (int i = 0; i < 27; i++) {
     Plank& p = plank[i];
-    p.y -= dt * (0.6f + (i % 3) * 0.3f);
-    p.x += sinf(t * 0.5f + i) * dt * 0.8f;
-    if (p.y < 0) { p.y = MH; p.x = random(MW); }
-    float v = 0.5f + 0.5f * sinf(t * 2 + i * 1.9f);
-    cv.drawPixel((int)p.x & 63, (int)p.y, dim565(rgb(80, 120, 255), (uint8_t)(30 + v * 70)));
+    const int z = i % 3;
+    p.y -= dt * (0.35f + z * 0.35f);
+    p.x += lsin(turn(now, 9000 + i * 370) + i) * dt * (0.3f + z * 0.3f);
+    if (p.y < 0) { p.y += MH; p.x = random(MW * 10) / 10.0f; }
+    if (p.x < 0) p.x += MW; else if (p.x >= MW) p.x -= MW;
+    float v = 0.5f + 0.5f * lsin(turn(now, 3100 + i * 230) + i * 1.9f);
+    blend((int)p.x, (int)p.y, z == 2 ? rgb(120, 220, 220) : rgb(100, 130, 230), (0.18f + z * 0.13f) * (0.4f + 0.6f * v));
   }
-  for (int i = 0; i < 4; i++) {
-    Jelly& j = jel[i];
-    j.ph += dt * j.sp;
-    if (j.ph >= 1) j.ph -= 1;
-    bool contract = j.ph < 0.28f;
-    float c = contract ? sinf(j.ph / 0.28f * PI) : 0;
-    j.y += (contract ? -11.0f * c : 1.3f) * dt;
-    j.x += sinf(t * 0.4f + i * 1.7f) * dt * 2.0f;
-    if (j.y < -14) { j.y = MH + 3; j.x = 6 + random(52); }
-    int x = (int)roundf(j.x), y = (int)roundf(j.y);
-    int w = 7 - (int)roundf(c * 2), h = 4 + (int)roundf(c);
-    for (int k = 0; k < 4; k++) {
-      int tx = x - 3 + k * 2;
-      int len = 6 + (k % 2) * 2 + (int)roundf(c * 3);
-      for (int s = 1; s <= len; s++) {
-        float sway = sinf(t * 2.6f - s * 0.55f + k + i) * s * 0.18f;
-        cv.drawPixel(tx + (int)roundf(sway), y + h - 1 + s, dim565(j.col, (uint8_t)(200 - s * 160 / len)));
+  for (int i = 0; i < JEL_N; i++) {
+    const Jelly& j = jel[i];
+    const float c = jelSqueeze(j.ph), glow = 0.62f + 0.38f * c;  // la luce respira con la spinta
+    const uint16_t col = rgb24(j.col), pale = mix565(col, rgb(214, 232, 240), 0.55f);
+    for (int k = 0; k < TEN_N; k++) {
+      const bool arm = k == 2;                                    // braccio centrale, più chiaro
+      for (int s = 1; s < TEN_K; s++) {
+        float a = (arm ? 0.85f : 0.62f) * (1 - s / (float)(TEN_K + 1)) * (0.6f + 0.4f * glow);
+        blend((int)roundf(j.tx[k][s]), (int)roundf(j.ty[k][s]), arm ? pale : col, a);
       }
     }
-    for (int s = 1; s <= 4; s++) cv.drawPixel(x + (int)roundf(sinf(t * 3 - s) * 0.6f), y + h - 1 + s, mix565(j.col, C_WHITE, 0.35f));
-    for (int r = 0; r < h; r++) {
-      int rw = r == 0 ? w - 4 : r == 1 ? w - 2 : w;
-      if (rw < 1) rw = 1;
-      cv.drawFastHLine(x - rw / 2, y + r, rw, dim565(j.col, r == 0 ? 255 : 170));
-      cv.drawPixel(x - rw / 2, y + r, j.col);
-      cv.drawPixel(x - rw / 2 + rw - 1, y + r, j.col);
-    }
-    for (int k = -w / 2; k <= w / 2; k += 2) cv.drawPixel(x + k, y + h, mix565(j.col, C_WHITE, 0.4f));
-    cv.drawPixel(x - 1, y + 1, mix565(j.col, C_WHITE, 0.7f));
+    // campana: mezza ellisse velata, bordo luminoso, cuore chiaro
+    const float a = j.size * (1 - 0.30f * c), b = j.size * (0.82f + 0.24f * c);
+    for (int py = (int)floorf(j.y - b - 1); py <= (int)ceilf(j.y); py++)
+      for (int px = (int)floorf(j.x - a - 1); px <= (int)ceilf(j.x + a + 1); px++) {
+        float dx = (px - j.x) / a, dy = (py - j.y) / b, d = sqrtf(dx * dx + dy * dy);
+        float edge = constrain((1.12f - d) * 4, 0.0f, 1.0f);
+        if (edge <= 0) continue;
+        blend(px, py, col, edge * (0.30f + 0.55f * d * d) * (0.75f + 0.25f * glow));
+        if (d < 0.5f) blend(px, py, pale, (0.5f - d) * 1.3f * glow);
+      }
+    for (int k = 0; k < TEN_N; k++) blend((int)roundf(j.tx[k][0]), (int)roundf(j.ty[k][0]), pale, 0.55f + 0.3f * c);
   }
 }
 
@@ -649,7 +709,7 @@ bool fx2Tap(const String& n, int x, int y) {
   }
   if (n == "jelly") {
     int best = 0; float bd = 1e9;
-    for (int i = 0; i < 4; i++) { float d = fabsf(jel[i].x - x) + fabsf(jel[i].y - y); if (d < bd) { bd = d; best = i; } }
+    for (int i = 0; i < JEL_N; i++) { float d = fabsf(jel[i].x - x) + fabsf(jel[i].y - y); if (d < bd) { bd = d; best = i; } }
     jel[best].ph = 0;
     return true;
   }
