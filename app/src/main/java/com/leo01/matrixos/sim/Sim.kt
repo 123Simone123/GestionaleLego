@@ -72,7 +72,9 @@ class Sim {
                 msgAnim = o.optString("anim", "scroll").ifBlank { "scroll" }
                 msgStart = now
                 val d = o.optInt("dur", 20)
-                msgUntil = if (d > 0) now + d * 1000L else 0L
+                // il banner non si taglia mai: la durata si arrotonda al passaggio intero
+                val pass = if (msgAnim == "plane") (MW + 24 + msgText.length * 6 - 1 + 2) * 1000L / 24 else 1L
+                msgUntil = if (d > 0) now + (d * 1000L + pass - 1) / pass * pass else 0L
             }
             "restore" -> { msgOn = false; focusHex = "" }
             "focus" -> { focusHex = o.optString("hex"); switchView("radar") }
@@ -88,8 +90,9 @@ class Sim {
             }
             "pxclear" -> { pixel.fill(0); switchView("pixel") }
             "pxfill" -> { pixel.fill(o.optInt("c") and 0xFFFFFF); switchView("pixel") }
-            "game" -> switchView(o.optString("name", "snake"))
-            "key" -> gameKey(o.optString("k", "a"))
+            "game" -> switchView(o.optString("name", "snake"), now)
+            "gameexit" -> exitArcade()
+            "key" -> { lastInput = now; gameKey(o.optString("k", "a")) }
             "timer" -> { timerOn = true; timerStart = now; timerTotal = o.optInt("sec", 1500) * 1000L; timerLabel = o.optString("label", "TIMER"); switchView("timer") }
             "timerstop" -> timerOn = false
             "power" -> power = o.optBoolean("on", !power)
@@ -102,14 +105,23 @@ class Sim {
         switchView("pixel")
     }
 
-    private fun switchView(v: String) {
+    /** Secondi senza input dopo i quali una partita si chiude da sola, come sul display. */
+    var arcadeIdleSec = 45
+    private var lastInput = 0L
+    private var beforeGame = "ambient"
+
+    private fun switchView(v: String, now: Long = System.currentTimeMillis()) {
+        val toGame = v == "snake" || v == "flappy"
+        if (toGame && view != "snake" && view != "flappy") beforeGame = view
         view = v
         msgOn = false
-        if (v == "snake" || v == "flappy") { if (game != v) gameStart(v) } else game = ""
+        if (toGame) { if (game != v) { lastInput = now; gameStart(v) } } else { game = ""; score = 0; over = false }
     }
+    private fun exitArcade() { if (view == "snake" || view == "flappy") switchView(beforeGame) }
 
     fun shown(now: Long): String {
-        if (msgOn && msgUntil != 0L && now > msgUntil) msgOn = false
+        if (msgOn && msgUntil != 0L && now >= msgUntil) msgOn = false
+        if (game.isNotBlank() && now - lastInput >= arcadeIdleSec * 1000L) exitArcade()
         return if (msgOn) "message" else view
     }
 
@@ -129,6 +141,7 @@ class Sim {
             "ambient" -> fx.render(fxName, now)
             "snake", "flappy" -> gameRender(now)
             "fids" -> vFids(now)
+            "spotify" -> vSpotify(now)
             else -> vPlaceholder(view)
         }
         return IntArray(cv.buf.size) { if (cv.buf[it] == 0) 0 else (0xFF000000.toInt() or cv.buf[it]) }
@@ -155,12 +168,6 @@ class Sim {
             else -> flights[0]
         }
     }
-    private fun arrowUpDown(x: Int, y: Int, vr: Int) {
-        if (vr > 300) { cv.px(x + 2, y, Col.GREEN); cv.hline(x + 1, y + 1, 3, Col.GREEN); cv.hline(x, y + 2, 5, Col.GREEN); cv.vline(x + 2, y + 3, 3, Col.GREEN) }
-        else if (vr < -300) { cv.vline(x + 2, y, 3, Col.RED); cv.hline(x, y + 3, 5, Col.RED); cv.hline(x + 1, y + 4, 3, Col.RED); cv.px(x + 2, y + 5, Col.RED) }
-        else cv.hline(x, y + 3, 5, Col.GREY)
-    }
-
     private fun vRadar(now: Long) {
         val f = pick(now)
         if (f == null) {
@@ -173,15 +180,79 @@ class Sim {
             cv.txtS(1, 22, "${radius}KM RADIUS", Col.GREY)
             return
         }
-        drawLogo(0, 0, f.color and 0xFFFFFF, Col.WHITE)
-        cv.marquee(15, 63, 0, f.fl.ifBlank { f.cs }.uppercase(), Col.WHITE, true, now)
-        cv.txtS(0, 9, if (f.from.isNotBlank()) "${f.from}>${f.to}" else f.type, Col.CYAN)
-        cv.txtSR(63, 9, "%.1fKM".format(Locale.US, f.dist), Col.WHITE)
-        val info = (if (f.ground) "ON GROUND - ${f.gs} KT" else "${thousands(f.alt)} FT - ${f.gs} KT") + " - ${f.type} - "
-        cv.marquee(0, 56, 16, info, Col.AMBER, true, now, 20)
-        arrowUpDown(58, 16, f.vr)
-        cv.txtS(0, 26, f.reg.ifBlank { f.hex }.uppercase(), Col.GREY)
-        cv.txtSR(63, 26, f.brg, Col.AMBER)
+        // tre righe come nel firmware: y 2..8 (5x7), y 13..19 (5x7), y 24..28 (3x5)
+        val soft = rgb(165, 165, 180)
+        val emergency = f.sq == "7700" || f.sq == "7600" || f.sq == "7500"
+        val sqNow = emergency && (now / 1200) % 2 == 1L
+        val type = if (sqNow) f.sq else f.type
+        if (type.isNotBlank()) cv.txtSR(63, 4, type, if (sqNow) Col.RED else soft)
+        cv.marquee(0, if (type.isBlank()) 63 else 63 - cv.wS(type), 2, f.fl.ifBlank { f.cs }.ifBlank { f.hex }.uppercase(), rgb(215, 215, 225), true, now, 14)
+
+        drawLogo(0, 13, f.color and 0xFFFFFF, Col.WHITE)
+        if (f.from.isNotBlank() && f.to.isNotBlank()) {
+            if (cv.wB(f.from) + 6 + cv.wB(f.to) - 1 <= 48) {
+                cv.txtB(16, 13, f.from, Col.CYAN)
+                routeArrow(16 + cv.wB(f.from), 13, accent(f.color and 0xFFFFFF))
+                cv.txtB(16 + cv.wB(f.from) + 6, 13, f.to, Col.CYAN)
+            } else cv.marquee(16, 63, 13, "${f.from}>${f.to}", Col.CYAN, true, now, 14)
+        } else if (f.from.isNotBlank() || f.to.isNotBlank()) cv.txtB(16, 13, f.from + f.to, Col.CYAN)
+        else cv.marquee(16, 63, 13, f.reg.ifBlank { f.hex }.uppercase(), soft, true, now, 14)
+
+        val alt = when {
+            f.ground -> "GND"
+            f.alt < 50 -> ""
+            f.alt < 9950 -> "${(f.alt + 50) / 100 * 100}FT"
+            else -> "FL${(f.alt + 50) / 100}"
+        }
+        val gs = if (f.ground || f.gs > 0) "${f.gs}KT" else ""
+        val dist = if (f.dist < 1) "<1KM" else "${f.dist.roundToInt()}KM"
+        val wa = maxOf(0, cv.wS(alt) - 1); val wg = maxOf(0, cv.wS(gs) - 1); val wd = cv.wS(dist) - 1
+        if (wa + wg + wd + 6 <= 64) {
+            cv.txtS(0, 24, alt, altColor(f))
+            cv.txtS(wa + (64 - wa - wg - wd) / 2, 24, gs, soft)
+            cv.txtS(64 - wd, 24, dist, Col.AMBER)
+        } else cv.marquee(0, 63, 24, "$alt $gs $dist", altColor(f), false, now, 14)
+        if (emergency && (now / 400) % 2 == 1L) cv.drawRect(0, 0, MW, MH, Col.RED)
+    }
+
+    /** Colore della compagnia schiarito quanto basta per vedersi sui LED. */
+    private fun accent(c: Int): Int {
+        val m = maxOf(rr(c), gg(c), bb(c))
+        return if (m in 1 until 200) rgb(rr(c) * 200 / m, gg(c) * 200 / m, bb(c) * 200 / m) else c
+    }
+    private fun routeArrow(x: Int, y: Int, c: Int) {
+        cv.hline(x, y + 3, 5, c); cv.px(x + 2, y + 1, c); cv.px(x + 3, y + 2, c); cv.px(x + 3, y + 4, c); cv.px(x + 2, y + 5, c)
+    }
+
+    /** Schermata Spotify senza display: stesso impianto del pannello (26 + 2 + 36 px), con vinile e testo d'esempio. */
+    private fun vSpotify(now: Long) {
+        for (y in 0 until 26) for (x in 0 until 26) {
+            val dx = 2 * x - 25; val dy = 2 * y - 25; val d = dx * dx + dy * dy
+            if (d > 625) continue
+            cv.px(x, 3 + y, if (d <= 2) 0 else if (d < 81) rgb(24, 130, 70) else if (d in 170..224 || d in 362..440) rgb(74, 74, 92) else rgb(40, 40, 52))
+        }
+        val title = rgb(205, 205, 215)
+        marqueeHold(28, 63, 4, "Spotify", title, true, now, 14)
+        marqueeHold(28, 63, 14, "PREVIEW", dim(title, 166), false, now, 10)
+        cv.fillRect(28, 27, 26, 2, rgb(34, 34, 42))
+        cv.fillRect(28, 27, ((now % 180000) * 26 / 180000).toInt(), 2, rgb(24, 170, 80))
+        for (i in 0 until 3) {
+            val h = 2 + ((sin((now % 10_000_000) / (170.0 + i * 45) + i * 2.1) * 0.5 + 0.5) * 4.99).toInt()
+            cv.fillRect(56 + i * 3, 29 - h, 2, h, rgb(24, 170, 80))
+        }
+    }
+    /** Testo che non entra: fermo 2 s, scorre fino in fondo, fermo 2 s. */
+    private fun marqueeHold(x0: Int, x1: Int, y: Int, s: String, c: Int, big: Boolean, t: Long, speed: Int) {
+        val over = s.length * (if (big) 6 else 4) - 1 - (x1 - x0 + 1)
+        var off = 0
+        if (over > 0) {
+            val travel = over * 1000L / speed
+            val p = t % (travel + 4000)
+            off = if (p < 2000) 0 else if (p < 2000 + travel) ((p - 2000) * speed / 1000).toInt() else over
+        }
+        cv.clip(x0, 0, x1, MH - 1)
+        if (big) cv.txtB(x0 - off, y, s, c) else cv.txtS(x0 - off, y, s, c)
+        cv.noClip()
     }
 
     private fun brgDeg(c: String) = when (c) { "N" -> 0; "NE" -> 45; "E" -> 90; "SE" -> 135; "S" -> 180; "SW" -> 225; "W" -> 270; "NW" -> 315; else -> 0 }
@@ -304,18 +375,24 @@ class Sim {
         val n = s.length
         when (msgAnim) {
             "plane" -> {
-                // aereo stilizzato fermo a sinistra (x 1..20, y 10..20), cavo e striscione da destra
+                // convoglio rigido: aereo X..X+18, cavo X+19..X+21, striscione da X+22; beccheggio di 1 px
+                val len = n * 6 - 1
+                val total = 24 + len + 2
+                val pass = (MW + total) * 1000L / 24
+                val p = t % pass
+                val x = MW - (p * 24 / 1000).toInt()
+                val y = 10 + sin(p * 2 * PI / 2600).roundToInt()
                 for (r in bannerPlane.indices) for (k in 0 until 20) {
-                    val col = when (bannerPlane[r][k]) { 'W' -> 0xF8FAFC; 'C' -> 0x0F172A; 'B' -> 0x38BDF8; 'G' -> 0x94A3B8; else -> -1 }
-                    if (col >= 0) cv.px(1 + k, 10 + r, col)
+                    val col = when (bannerPlane[r][k]) { 'W' -> rgb(208, 214, 224); 'C' -> rgb(38, 78, 140); 'B' -> 0x38BDF8; 'G' -> rgb(128, 142, 164); else -> -1 }
+                    if (col >= 0) cv.px(x + k, y + r, col)
                 }
-                cv.hline(20, 15, 3, 0x64748B)
-                val w = cv.wB(s)
-                val x = 64 - ((t * 24 / 1000) % (41 + w)).toInt()
-                cv.clip(23, 12, 63, 19)
-                cv.fillRect(x - 2, 12, w + 4, 8, dim(c, 40))
-                cv.txtB(x, 12, s, c)
-                cv.noClip()
+                cv.hline(x + 19, y + 5, 3, rgb(150, 160, 176))
+                if (x + 22 < MW) {
+                    cv.clip(maxOf(0, x + 22), 0, MW - 1, MH - 1)
+                    cv.fillRect(x + 22, y + 1, len + 4, 9, dim(c, 40))
+                    cv.txtB(x + 24, y + 2, s, c)
+                    cv.noClip()
+                }
             }
             "heart" -> {
                 val beat = abs(sin(t / 260.0)).toFloat()
@@ -400,7 +477,7 @@ class Sim {
         } else if (game == "flappy" && (k == "a" || k == "up")) bvy = -26f
     }
     private fun gameRender(now: Long) {
-        if (game.isBlank()) gameStart(view)
+        if (game.isBlank()) { lastInput = now; gameStart(view) }
         val dt = if (gameT != 0L) ((now - gameT) / 1000f).coerceIn(0f, 0.05f) else 0f
         gameT = now
         if (game == "snake") {
