@@ -501,7 +501,7 @@ static void autoCycle(uint32_t now) {
   if (ui.interruptView.length() && (int32_t)(now - ui.interruptUntil) > 0) ui.interruptView = "";
   if (ui.focusUntil && (int32_t)(now - ui.focusUntil) > 0) { ui.focusHex[0] = 0; ui.focusUntil = 0; }
   if (!cfg.autoCycle || ui.pinned || ui.msgOn || ui.game.length() || hasActiveFlight()) return;
-  if (now - ui.viewSince > (uint32_t)cfg.dwell * 1000UL) {
+  if ((int32_t)(now - ui.viewSince) > cfg.dwell * 1000) {  // viewSince può essere più recente di now
     std::vector<String> vs;
     viewsList(vs);
     bool known = false;
@@ -565,7 +565,7 @@ void loop() {
   if (now - tLed > 500) { tLed = now; updateLed(); }
   autoCycle(now);
   updateBrightness(now);
-  flightTick(now);
+  flightTick(millis());  // non `now`: cooldown e coda possono partire a giro già iniziato
   spotifyWanted = ui.view == "spotify";
 
   if (now - tFrame >= 25) {  // ~40 fps
