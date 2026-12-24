@@ -183,7 +183,7 @@ void viewsList(std::vector<String>& out) {
 static bool viewUsable(const String& v) {
   Lock l;
   if (v == "watch") return D.watch.on;
-  if (v == "spotify") return !D.sp.configured || D.sp.active;
+  if (v == "spotify") return !D.sp.configured || isSpotifyActive();
   if (v == "timer") return ui.timerOn;
   return true;
 }
@@ -381,8 +381,8 @@ String buildState() {
     wx["ok"] = D.wx.ok; wx["t"] = D.wx.t; wx["f"] = D.wx.f; wx["code"] = D.wx.code; wx["wind"] = D.wx.wind;
     wx["rise"] = D.wx.rise; wx["set"] = D.wx.set;
     JsonObject sp = d["sp"].to<JsonObject>();
-    sp["cfg"] = D.sp.configured; sp["on"] = D.sp.active; sp["play"] = D.sp.playing; sp["title"] = D.sp.title;
-    sp["artist"] = D.sp.artist; sp["dur"] = D.sp.dur; sp["prog"] = D.sp.prog + (D.sp.playing ? millis() - D.sp.at : 0);
+    sp["cfg"] = D.sp.configured; sp["on"] = D.sp.active; sp["play"] = D.sp.playing && D.sp.err == SPERR_NONE; sp["state"] = spotifyStateName(); sp["title"] = D.sp.title;
+    sp["artist"] = D.sp.artist; sp["dur"] = D.sp.dur; sp["prog"] = min(D.sp.prog + (D.sp.playing ? millis() - D.sp.at : 0), D.sp.dur ? D.sp.dur : UINT32_MAX);
     sp["img"] = D.sp.img;
     d["fxr"] = D.eurSek;
     JsonObject st = d["stats"].to<JsonObject>();
@@ -512,6 +512,17 @@ static void autoCycle(uint32_t now) {
   }
 }
 
+// Segue Spotify e, con la rotazione attiva, lascia lo schermo appena non c'è più nulla da mostrare
+static void spotifyStep(uint32_t now) {
+  spotifyTick(now, ui.nightActive);
+  static bool covered = false;
+  bool cov = ui.view == "spotify" && (ui.msgOn || hasActiveFlight());
+  if (cov != covered) { covered = cov; cov ? onSpotifyInterrupted() : onSpotifyResumed(); }
+  if (ui.view != "spotify" || cov || ui.pinned || !cfg.autoCycle || viewUsable("spotify")) return;
+  stepView(1);
+  if (ui.view == "spotify") setView("clock", false);  // in rotazione non c'è altro
+}
+
 static void updateLed() {
   bool noFlights;
   bool err;
@@ -566,6 +577,7 @@ void loop() {
   autoCycle(now);
   updateBrightness(now);
   flightTick(millis());  // non `now`: cooldown e coda possono partire a giro già iniziato
+  spotifyStep(millis());
   spotifyWanted = ui.view == "spotify";
 
   if (now - tFrame >= 25) {  // ~40 fps

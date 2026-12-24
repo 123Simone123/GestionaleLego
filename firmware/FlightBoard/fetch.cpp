@@ -636,13 +636,23 @@ static const char* smallestImage(JsonVariantConst imgs) {
   return best;
 }
 
+// Un singolo intoppo di rete si perdona; al secondo di fila, o subito se è un limite o un problema di accesso,
+// l'errore passa allo stato e lo schermo si libera in silenzio.
+static int spFails = 0;
+static void spFail(SpotifyErr e) {
+  spFails++;
+  if (spFails < 2 && (e == SPERR_NETWORK || e == SPERR_SERVER)) return;
+  Lock l;
+  D.sp.err = e;
+}
+
 static void fetchSpotify(Config& c, uint32_t flags) {
   bool configured = c.spClientId.length() && c.spRefresh.length();
   { Lock l; D.sp.configured = configured; }
   if (!configured) return;
   if (!spToken.length() || millis() > spTokenUntil) {
     if (millis() < spTokenUntil && !spToken.length()) return;  // attesa dopo errore
-    if (!spRefreshToken(c)) return;
+    if (!spRefreshToken(c)) { spFail(SPERR_AUTH); return; }
   }
   const String base = "https://api.spotify.com/v1/me/player";
   if (flags & RQ_SP_PLAY) sendSimple("PUT", base + "/play", spToken);
@@ -654,7 +664,7 @@ static void fetchSpotify(Config& c, uint32_t flags) {
   JsonDocument filter;
   filter["is_playing"] = true; filter["progress_ms"] = true; filter["currently_playing_type"] = true;
   JsonObject fi = filter["item"].to<JsonObject>();
-  fi["name"] = true; fi["duration_ms"] = true;
+  fi["name"] = true; fi["uri"] = true; fi["duration_ms"] = true;
   fi["artists"][0]["name"] = true;
   for (JsonObject im : {fi["album"]["images"][0].to<JsonObject>(), fi["images"][0].to<JsonObject>(), fi["show"]["images"][0].to<JsonObject>()}) {
     im["url"] = true; im["width"] = true;
@@ -663,7 +673,11 @@ static void fetchSpotify(Config& c, uint32_t flags) {
   JsonDocument doc(&spiAlloc);
   int code = getJson(base + "?additional_types=track,episode", doc, &filter, "Authorization", "Bearer " + spToken);
   if (code == 401) { spToken = ""; return; }
-  if (code != 204 && code != 200) return;
+  if (code != 204 && code != 200) {
+    spFail(code == 429 ? SPERR_RATE : code == 403 ? SPERR_AUTH : code < 0 ? SPERR_NETWORK : SPERR_SERVER);
+    return;
+  }
+  spFails = 0;
 
   // Ogni campo ha un valore di riserva: item può mancare (pubblicità, sessione privata)
   JsonObjectConst item = doc["item"].as<JsonObjectConst>();
@@ -678,20 +692,25 @@ static void fetchSpotify(Config& c, uint32_t flags) {
     url = smallestImage(episode ? item["images"] : item["album"]["images"]);
     if (episode && !url[0]) url = smallestImage(item["show"]["images"]);
   }
+  const char* uri = item["uri"] | "";
   int prog = doc["progress_ms"] | 0, dur = ad ? 0 : item["duration_ms"] | 0;
 
   static String coverUrl, failedUrl;  // copertina in D.sp.cover / ultima non riuscita
   static uint32_t failedAt = 0;
-  bool want = url[0] && coverUrl != url;
+  bool same;  // stesso brano con la copertina già in memoria: niente download
+  { Lock l; same = active && uri[0] && D.sp.hasCover && !strncmp(D.sp.uri, uri, sizeof(D.sp.uri) - 1); }
+  bool want = url[0] && coverUrl != url && !same;
   bool wait = want && failedUrl == url && millis() - failedAt < 60000;  // riprova dopo un minuto
   {
     Lock l;
     SpotifyNow& s = D.sp;
+    s.err = SPERR_NONE;
     s.active = active;
     s.playing = active && (doc["is_playing"] | false);
     s.at = millis();
     if (active) {
       s.prog = max(prog, 0); s.dur = max(dur, 0);
+      strlcpy(s.uri, uri, sizeof(s.uri));
       utf8Copy(s.title, title, sizeof(s.title));
       utf8Copy(s.artist, artist, sizeof(s.artist));
       sanitizeText(title, s.ledTitle, sizeof(s.ledTitle), true, episode ? "Audio" : "Track");

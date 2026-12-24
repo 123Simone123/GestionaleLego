@@ -1,4 +1,4 @@
-// Spotify: pulizia dei testi per il pannello
+// Spotify: pulizia dei testi per il pannello e stato della riproduzione
 #include "app.h"
 
 // U+00C0..U+00FF e U+0100..U+017F ridotti all'ASCII più vicino
@@ -89,4 +89,54 @@ void utf8Copy(char* out, const char* in, size_t n) {
   uint8_t c = out[k - 1];
   size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
   if (k - 1 + len > l) out[k - 1] = 0;
+}
+
+// ------------------------------------------------------------------ stato
+static SpotifySubstate spState = SPOTIFY_IDLE;
+static SpotifyErr spErr = SPERR_NONE;
+static uint32_t graceAt = 0;
+static uint32_t resumes = 0;
+static const int32_t STALE_MS = 90000;  // brano "in corso" senza più risposte: non resta congelato
+
+void spotifyTick(uint32_t now, bool isNightMode) {
+  bool active, playing;
+  {
+    Lock l;
+    SpotifyNow& s = D.sp;
+    if (s.configured && s.active && s.err == SPERR_NONE && (int32_t)(now - s.at) > STALE_MS) s.err = SPERR_NETWORK;
+    active = s.configured && s.active;
+    playing = s.playing;
+    spErr = s.configured ? s.err : SPERR_NONE;
+  }
+  SpotifySubstate next = spState;
+  if (spErr != SPERR_NONE) next = SPOTIFY_ERROR_SILENT;
+  else if (!active) next = SPOTIFY_IDLE;
+  else if (playing) next = SPOTIFY_PLAYING;
+  else if (isNightMode || cfg.spotifyPauseGraceSec <= 0) next = SPOTIFY_IDLE;
+  else if (spState == SPOTIFY_PLAYING) { next = SPOTIFY_PAUSED_GRACE; graceAt = now; }
+  else if (spState != SPOTIFY_PAUSED_GRACE || now - graceAt >= (uint32_t)cfg.spotifyPauseGraceSec * 1000UL)
+    next = SPOTIFY_IDLE;  // attesa finita, oppure brano trovato già fermo all'avvio o dopo un errore
+  if (next == spState) return;
+  spState = next;
+  Lock l;
+  D.sp.state = next;
+}
+
+SpotifySubstate getSpotifySubstate() { return spState; }
+bool isSpotifyActive() { return spState == SPOTIFY_PLAYING || spState == SPOTIFY_PAUSED_GRACE; }
+bool shouldSpotifyPreempt() { return spState == SPOTIFY_PLAYING; }
+
+// L'attesa in pausa e l'avanzamento continuano anche sotto l'interruzione: qui non si ferma nulla
+void onSpotifyInterrupted() {}
+void onSpotifyResumed() { resumes++; }  // il titolo riparte dall'inizio
+uint32_t spotifyResumeCount() { return resumes; }
+
+const char* spotifyStateName() {
+  switch (spState) {
+    case SPOTIFY_PLAYING: return "playing";
+    case SPOTIFY_PAUSED_GRACE: return "paused";
+    case SPOTIFY_ERROR_SILENT:
+      return spErr == SPERR_AUTH ? "error_auth" : spErr == SPERR_RATE ? "error_rate" : spErr == SPERR_SERVER ? "error_server" : "error_network";
+    default: return "idle";
+  }
 }

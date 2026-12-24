@@ -96,6 +96,7 @@ struct Config {
   int flightCooldownSec = 240;  // pausa dopo la chiusura di una scheda, secondi (0..900)
   int flightDedupeSec = 1200;   // lo stesso aereo non riapre una scheda, secondi (60..7200)
   bool autoCycle = true;
+  int spotifyPauseGraceSec = 120;  // Spotify in pausa resta a schermo per questi secondi (30..300, 0 = esce subito)
   String schedule = "[]";    // [{"d":"12345","s":"07:00","e":"08:30","v":"sl,clock"}], v: elenco viste | night | off
   String countdowns = "[]";  // [{"n":"LEFT SEAT","t":1767225600,"i":"plane"}]
   String msgs = "[]";        // messaggi programmati [{"t":epoch,"text":..,"color":..,"anim":..,"dur":..}]
@@ -148,7 +149,13 @@ struct FidsRow { char time[6]; char fl[9]; char dest[20]; char st[14]; };
 struct SlRow { char line[6]; char dest[28]; char disp[10]; char mode[8]; uint32_t col; };
 struct Weather { bool ok = false; float t = 0, f = 0, wind = 0; int code = 0; char rise[6] = "", set[6] = ""; };
 static const int COVER = 26;  // lato in px della copertina Spotify
+enum SpotifySubstate : uint8_t { SPOTIFY_IDLE, SPOTIFY_PLAYING, SPOTIFY_PAUSED_GRACE, SPOTIFY_ERROR_SILENT };
+enum SpotifyErr : uint8_t { SPERR_NONE, SPERR_NETWORK, SPERR_RATE, SPERR_SERVER, SPERR_AUTH };
+// La rete (core 0) scrive i dati e err; il loop (core 1) ricava state. Sempre sotto mutex.
 struct SpotifyNow {
+  SpotifySubstate state = SPOTIFY_IDLE;
+  SpotifyErr err = SPERR_NONE;
+  char uri[64] = "";  // identifica il brano
   bool configured = false, active = false, playing = false;
   char title[64] = "", artist[48] = "";
   uint32_t prog = 0, dur = 0, at = 0;
@@ -228,6 +235,15 @@ bool activeFlightSnapshot(Flight& out);  // copia aggiornata del volo in scheda
 // spotify.cpp
 void sanitizeText(const char* in, char* out, size_t n, bool cp437, const char* fallback);
 void utf8Copy(char* out, const char* in, size_t n);
+// Stato di Spotify: solo dal loop (core 1)
+void spotifyTick(uint32_t now, bool isNightMode);  // a ogni giro, anche mentre un volo o un messaggio copre lo schermo
+SpotifySubstate getSpotifySubstate();
+bool isSpotifyActive();        // in riproduzione o in pausa recente: può occupare lo schermo
+bool shouldSpotifyPreempt();   // solo la riproduzione merita di prendersi lo schermo
+void onSpotifyInterrupted();   // un volo o un messaggio ha coperto la vista
+void onSpotifyResumed();       // la vista è tornata visibile
+uint32_t spotifyResumeCount();
+const char* spotifyStateName();  // per lo stato JSON
 
 // net.cpp
 void netBegin();

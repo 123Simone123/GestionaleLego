@@ -475,12 +475,17 @@ static void vSpotify(uint32_t now) {
   static SpotifyNow s;  // istantanea del core 1
   { Lock l; s = D.sp; }
   if (!s.configured) { txtSC(6, "SPOTIFY", C_GREEN); txtSC(16, "COLLEGA", C_GREY); txtSC(23, "DALL'APP", C_GREY); return; }
-  if (!s.active) { txtSC(8, "SPOTIFY", C_GREEN); txtSC(18, "NOT PLAYING", C_GREY); return; }
+  SpotifySubstate st = getSpotifySubstate();
+  if (!isSpotifyActive()) { txtSC(8, "SPOTIFY", C_GREEN); txtSC(18, "NOT PLAYING", C_GREY); return; }
 
-  // lo scorrimento riparte da capo a ogni brano
+  // lo scorrimento riparte da capo a ogni brano e al rientro da un'interruzione
   static char shown[sizeof(s.ledTitle)] = "";
-  static uint32_t textAt = 0;
-  if (strcmp(shown, s.ledTitle)) { strlcpy(shown, s.ledTitle, sizeof(shown)); textAt = now; }
+  static uint32_t textAt = 0, seenResume = 0;
+  if (strcmp(shown, s.ledTitle) || seenResume != spotifyResumeCount()) {
+    strlcpy(shown, s.ledTitle, sizeof(shown));
+    seenResume = spotifyResumeCount();
+    textAt = now;
+  }
 
   const uint16_t TITLE = rgb(205, 205, 215);
   if (s.hasCover) cv.drawRGBBitmap(0, SP_CY, s.cover, COVER, COVER);
@@ -494,9 +499,17 @@ static void vSpotify(uint32_t now) {
     cv.fillRect(SP_TX, 27, 26, 2, rgb(34, 34, 42));
     cv.fillRect(SP_TX, 27, (int)((uint64_t)prog * 26 / s.dur), 2, rgb(24, 170, 80));
   }
-  for (int i = 0; i < 3; i++) {
-    int h = s.playing ? 2 + (int)((sinf(now / (170.0f + i * 45) + i * 2.1f) * 0.5f + 0.5f) * 4.99f) : 1;
-    cv.fillRect(56 + i * 3, 29 - h, 2, h, rgb(24, 170, 80));
+  if (st == SPOTIFY_PLAYING) {
+    for (int i = 0; i < 3; i++) {
+      int h = 2 + (int)((sinf(now / (170.0f + i * 45) + i * 2.1f) * 0.5f + 0.5f) * 4.99f);
+      cv.fillRect(56 + i * 3, 29 - h, 2, h, rgb(24, 170, 80));
+    }
+  } else {
+    // in pausa: simbolo || fermo e tutto attenuato a circa 2/3
+    cv.fillRect(57, 23, 2, 6, TITLE);
+    cv.fillRect(61, 23, 2, 6, TITLE);
+    uint16_t* px = cv.getBuffer();
+    for (int i = 0; i < MW * MH; i++) if (px[i]) px[i] = dim565(px[i], 172);
   }
 }
 
