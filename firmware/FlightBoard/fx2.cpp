@@ -633,40 +633,79 @@ static void fxAurora2(uint32_t now) {
 }
 
 // ============================================================= NEBULOSA
+// Nubi da rumore a più scale che scorrono a velocità diverse; stelle sparse su tre piani.
 static int novaX = 0, novaY = 0;
 static uint32_t novaT = 0;
+static uint8_t nebLat[32][32];                  // reticolo casuale, ripetibile sui bordi
+struct NebStar { uint8_t x, y; uint16_t beat; uint8_t shift; };
+static NebStar nebStars[34];
+static void nebSetup() {
+  uint32_t s = 0x9E3779B9;
+  auto rnd = [&s]() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s >> 8; };
+  for (auto& row : nebLat) for (auto& v : row) v = rnd() & 255;
+  // posizioni casuali, ma mai due stelle troppo vicine
+  for (int i = 0; i < 34; i++) {
+    int best = -1;
+    for (int tries = 0; tries < 12; tries++) {
+      int x = rnd() % MW, y = rnd() % MH, near = 9999;
+      for (int k = 0; k < i; k++) { int dx = x - nebStars[k].x, dy = y - nebStars[k].y; near = min(near, dx * dx + dy * dy); }
+      if (near > best) { best = near; nebStars[i].x = x; nebStars[i].y = y; }
+      if (near > 30 && tries > 2) break;
+    }
+    nebStars[i].beat = 2600 + rnd() % 5200; nebStars[i].shift = rnd() & 255;
+  }
+}
+static float nebNoise(float x, float y) {       // 0..1, morbido tra i nodi del reticolo
+  int ix = (int)floorf(x), iy = (int)floorf(y);
+  float fx = x - ix, fy = y - iy;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const uint8_t *r0 = nebLat[iy & 31], *r1 = nebLat[(iy + 1) & 31];
+  float a = r0[ix & 31] + (r0[(ix + 1) & 31] - r0[ix & 31]) * fx, b = r1[ix & 31] + (r1[(ix + 1) & 31] - r1[ix & 31]) * fx;
+  return (a + (b - a) * fy) / 255;
+}
+
 static void fxNebula2(uint32_t now) {
-  float t = tsec(now);
-  const uint16_t VI = rgb24(0x6D28D9), MA = rgb24(0xEC4899), CY = rgb24(0x06B6D4);
+  static bool ready = false;
+  if (!ready) { ready = true; nebSetup(); }
+  // deriva: il reticolo ha periodo 32, quindi a fine giro la nube si richiude senza salti
+  const float d1 = (now % 640000) / 20000.0f, d2 = (now % 1280000) / 40000.0f;
+  const float breathe = 0.05f * lsin(turn(now, 19000));
+  static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
   for (int y = 0; y < MH; y++)
     for (int x = 0; x < MW; x++) {
-      float d = sqrtf((x - 32) * (x - 32) + (y - 16) * (y - 16) * 4.0f);
-      float v1 = (sinf(x * 0.13f + t * 0.4f) + sinf((x + y) * 0.09f - t * 0.3f) + sinf(d * 0.18f - t * 0.5f) + 3) / 6;
-      float v2 = (sinf(y * 0.21f - t * 0.35f) + sinf((x - y) * 0.07f + t * 0.25f) + 2) / 4;
-      float cloud = constrain((v1 - 0.32f) * 2.4f, 0.0f, 1.0f);
-      float cy = constrain((0.4f - v1) * 2.6f, 0.0f, 1.0f);
-      uint16_t c = mix565(VI, MA, v2);
-      int r = r565(c) * cloud * 0.9f + r565(CY) * cy * 0.6f + 4;
-      int g = g565(c) * cloud * 0.9f + g565(CY) * cy * 0.6f + 2;
-      int b = b565(c) * cloud * 0.9f + b565(CY) * cy * 0.6f + 14;
-      cv.drawPixel(x, y, rgb(min(r, 255), min(g, 255), min(b, 255)));
+      float far = nebNoise(x * 0.055f + d2, y * 0.075f + 7);
+      float gas = nebNoise(x * 0.085f + d1 + far * 1.3f, y * 0.11f + 19) * 0.65f + nebNoise(x * 0.21f - d1, y * 0.25f + 3) * 0.35f;
+      float dust = nebNoise(x * 0.10f + 11 + d2, y * 0.13f - d2);
+      float m = constrain((gas - 0.34f + breathe) * 2.1f, 0.0f, 1.0f);   // magenta attenuato
+      float c = constrain((dust - 0.48f) * 2.0f, 0.0f, 1.0f) * (1 - m * 0.6f);  // ciano polveroso
+      // fondo blu notte mai nero, poi viola, magenta e ciano
+      float r = 20 + 46 * far + 104 * m * m + 14 * c, g = 16 + 14 * far + 30 * m * m + 78 * c, b = 48 + 74 * far + 44 * m + 62 * c;
+      // il retino nasconde i gradini tra i 32 livelli del pannello
+      float q = (BAYER[y & 3][x & 3] - 7.5f) * 0.5f;
+      cv.drawPixel(x, y, rgb((int)constrain(r + q, 0.0f, 200.0f), (int)constrain(g + q * 0.5f, 0.0f, 190.0f), (int)constrain(b + q, 0.0f, 205.0f)));
     }
-  for (int i = 0; i < 18; i++) {
-    int x = (i * 41 + 7) % MW, y = (i * 23 + 5) % MH;
-    float v = 0.5f + 0.5f * sinf(t * 3 + i * 1.3f);
-    if (v > 0.3f) cv.drawPixel(x, y, dim565(C_WHITE, (uint8_t)(120 + v * 135)));
+  for (int i = 0; i < 34; i++) {
+    const NebStar& s = nebStars[i];
+    const int z = i < 6 ? 2 : i < 16 ? 1 : 0;   // 6 vicine, 10 medie, 18 lontane
+    const float v = 0.5f + 0.5f * lsin(turn(now, s.beat) + s.shift * 0.0245f);
+    blend(s.x, s.y, z == 2 ? rgb(226, 226, 236) : z == 1 ? rgb(196, 206, 236) : rgb(170, 170, 214), z == 2 ? 0.65f + 0.35f * v : z == 1 ? 0.35f + 0.4f * v : 0.18f + 0.25f * v);
+    if (z == 2 && v > 0.55f) {                  // alone a croce solo sulle vicine, al massimo dello scintillio
+      float h = (v - 0.55f) * 0.55f;
+      blend(s.x - 1, s.y, rgb(190, 200, 235), h); blend(s.x + 1, s.y, rgb(190, 200, 235), h);
+      blend(s.x, s.y - 1, rgb(190, 200, 235), h); blend(s.x, s.y + 1, rgb(190, 200, 235), h);
+    }
   }
-  uint32_t ph = now % 7000;
-  if (ph < 700) {
-    int x = 70 - ph / 8, y = ph / 40;
-    for (int k = 0; k < 6; k++) cv.drawPixel(x + k, y - k / 2, dim565(C_WHITE, 255 - k * 40));
+  const uint32_t ph = now % 13000;
+  if (ph < 800) {
+    float p = ph / 800.0f;
+    for (int k = 0; k < 6; k++) blend((int)(66 - p * 60) + k, (int)(p * 16) - k / 3, rgb(224, 230, 245), (1 - k / 6.0f) * lsin(p * PI) * 0.9f);
   }
   if (novaT && now - novaT < 1500) {
-    int r = (now - novaT) / 60;
-    uint8_t v = 255 - (now - novaT) * 255 / 1500;
-    cv.drawCircle(novaX, novaY, r, dim565(CY, v));
-    cv.drawCircle(novaX, novaY, r / 2, dim565(C_WHITE, v));
-    cv.fillCircle(novaX, novaY, 1, C_WHITE);
+    const float p = (now - novaT) / 1500.0f;
+    for (int ring = 1; ring <= 2; ring++)
+      for (int k = 0; k < 40; k++)
+        blend((int)roundf(novaX + p * 25 / ring * lcos(k * PI / 20)), (int)roundf(novaY + p * 25 / ring * lsin(k * PI / 20)), ring == 1 ? rgb(90, 200, 214) : rgb(224, 220, 236), (1 - p) * 0.8f);
+    softDot(novaX, novaY, 1.2f, rgb(236, 230, 240), 1 - p);
   }
 }
 
