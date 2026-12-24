@@ -232,7 +232,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
                 if (ws?.send(s) == true) return
                 val h = host.value
                 viewModelScope.launch(Dispatchers.IO) {
-                    try { http.newCall(Request.Builder().url("http://$h/api/cmd").post(s.toRequestBody(JSON)).build()).execute().close() }
+                    try { http.newCall(Request.Builder().url("http://$h/api/cmd").post(s.toRequestBody(JSON)).build()).execute().use { if (!it.isSuccessful) toast.value = S.errorCode.now().format(it.code) } }
                     catch (e: Exception) { toast.value = S.toastUnreachable.now() }
                 }
             }
@@ -246,7 +246,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
                 sim.handle(o)
                 when (o.optString("cmd")) {
                     "loc" -> { simFetchAt = 0 }
-                    "bri" -> state.value = state.value.copy(bri = o.optInt("v", 85))
+                    "bri" -> state.value = state.value.copy(bri = o.optInt("v", state.value.bri))
                 }
                 publishSimState()
             }
@@ -306,7 +306,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch(Dispatchers.IO) {
                     try {
                         http.newCall(Request.Builder().url("http://$h/api/config").post(patch.toString().toRequestBody(JSON)).build())
-                            .execute().use { if (it.isSuccessful && msg != null) toast.value = msg }
+                            .execute().use { if (!it.isSuccessful) toast.value = S.errorCode.now().format(it.code) else if (msg != null) toast.value = msg }
                     } catch (e: Exception) {
                         queuePending(patch)
                     }
@@ -345,11 +345,12 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
 
     private fun syncSimFromConfig() {
         val c = config.value
-        sim.place = c.optString("place", "SUNDBYBERG")
+        sim.place = c.optString("place", Fw.PLACE)
         sim.radius = c.optInt("radiusKm", 25)
         sim.priority = c.optString("priority", "nearest")
         sim.countdowns = c.optJSONArray("countdowns") ?: JSONArray()
         if (c.has("lavaPal")) sim.lavaPal = c.optInt("lavaPal")
+        sim.arcadeIdleSec = c.optInt("arcadeIdleTimeoutSec", 45)
     }
 
     private fun syncSimFromBoard() {
@@ -378,11 +379,11 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
 
     private fun fetchSimFlights() {
         val c = config.value
-        val lat = c.optDouble("lat", 59.3617)
-        val lon = c.optDouble("lon", 17.9700)
+        val lat = c.optDouble("lat", Fw.LAT)
+        val lon = c.optDouble("lon", Fw.LON)
         val r = c.optInt("radiusKm", 25)
         viewModelScope.launch(Dispatchers.IO) {
-            val f = SkyFetch.flights(lat, lon, r, c.optInt("altMin", 0), c.optInt("altMax", 45000)) ?: return@launch
+            val f = SkyFetch.flights(lat, lon, r, c.optInt("altMin", 0), c.optInt("altMax", Fw.ALT_MAX)) ?: return@launch
             simFlights = f
             sim.flights = f
             sim.statCount = maxOf(sim.statCount, f.size)
@@ -514,6 +515,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
     init {
         createChannel()
         syncSimFromConfig()
+        sim.fxName = config.value.optString("fx", Fw.FX)  // stessa scena di partenza del display
         start()
         startSim()
         if (host.value.isBlank()) discover()

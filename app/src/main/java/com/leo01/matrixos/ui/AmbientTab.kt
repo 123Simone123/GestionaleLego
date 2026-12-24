@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -28,22 +29,22 @@ import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.i18n.L
 import com.leo01.matrixos.i18n.S
 
-data class Fx(val id: String, val name: L, val desc: L, val color: Color)
+data class Fx(val id: String, val name: L, val color: Color, val touch: Boolean = false)
 
 /** Screensaver disponibili sul display (stessi id del firmware). */
 val FX_LIST = listOf(
-    Fx("cats", S.fxCats, S.fxCatsDesc, C.Amber),
-    Fx("escalator", S.fxEscalator, S.fxEscalatorDesc, C.Pink),
-    Fx("koi", S.fxKoi, S.fxKoiDesc, C.Green),
-    Fx("jelly", S.fxJelly, S.fxJellyDesc, C.Cyan),
-    Fx("fire", S.fxFire, S.fxFireDesc, C.Orange),
-    Fx("lava", S.fxLava, S.fxLavaDesc, C.Red),
-    Fx("aurora", S.fxAurora, S.fxAuroraDesc, C.Green),
-    Fx("ripples", S.fxRipples, S.fxRipplesDesc, C.Cyan),
-    Fx("nebula", S.fxNebula, S.fxNebulaDesc, C.Violet),
-    Fx("matrix", S.fxMatrix, S.fxMatrixDesc, C.Green),
-    Fx("plasma", S.fxPlasma, S.fxPlasmaDesc, C.Violet),
-    Fx("starfield", S.fxStarfield, S.fxStarfieldDesc, C.Cyan),
+    Fx("cats", S.fxCats, C.Amber, touch = true),
+    Fx("escalator", S.fxEscalator, C.Pink),
+    Fx("koi", S.fxKoi, C.Green, touch = true),
+    Fx("jelly", S.fxJelly, C.Cyan, touch = true),
+    Fx("fire", S.fxFire, C.Orange),
+    Fx("lava", S.fxLava, C.Red, touch = true),
+    Fx("aurora", S.fxAurora, C.Green),
+    Fx("ripples", S.fxRipples, C.Cyan, touch = true),
+    Fx("nebula", S.fxNebula, C.Violet, touch = true),
+    Fx("matrix", S.fxMatrix, C.Green),
+    Fx("plasma", S.fxPlasma, C.Violet),
+    Fx("starfield", S.fxStarfield, C.Cyan),
 )
 private val LAVA = listOf(S.lavaAmber, S.lavaCyan, S.lavaViolet, S.lavaAcid)
 
@@ -54,8 +55,7 @@ fun AmbientTab(vm: BoardVm) {
     val ambientOn = st.shown == "ambient"
 
     Panel {
-        Text(S.ambientTitle.t.format(FX_LIST.size), color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        Text(S.ambientSub.t, color = C.Sub, fontSize = 12.sp, lineHeight = 16.sp)
+        Text(S.ambientTitle.t, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         Spacer(Modifier.height(6.dp))
         FX_LIST.forEach { fx ->
             val onAir = ambientOn && st.fx == fx.id
@@ -65,10 +65,8 @@ fun AmbientTab(vm: BoardVm) {
                     .border(1.dp, if (onAir) C.Green.copy(alpha = 0.5f) else C.Border, RoundedCornerShape(12.dp)).padding(10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        MonoText(fx.name.t, fx.color, 13, FontWeight.Bold, maxLines = 2)
-                        Text(fx.desc.t, color = C.Sub, fontSize = 12.sp, lineHeight = 15.sp)
-                    }
+                    MonoText(fx.name.t, fx.color, 13, FontWeight.Bold, Modifier.weight(1f), maxLines = 2)
+                    if (fx.touch) Icon(Icons.Default.TouchApp, null, tint = C.Sub, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
                     ProjectOrAir(onAir) { vm.cmd("fx", "name" to fx.id) }
                 }
@@ -88,10 +86,7 @@ private fun Arcade(vm: BoardVm) {
     val playing = st.shown == "snake" || st.shown == "flappy"
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(S.arcadeTitle.t, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(S.arcadeSub.t, color = C.Sub, fontSize = 12.sp)
-            }
+            Text(S.arcadeTitle.t, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Column(horizontalAlignment = Alignment.End) {
                 MonoText(S.score.t.uppercase(), C.Sub, 10)
                 MonoText("${if (playing) st.score else 0} PTS", C.Amber, 14, FontWeight.Bold)
@@ -108,7 +103,7 @@ private fun Arcade(vm: BoardVm) {
                 ProjectOrAir(st.shown == id) { vm.cmd("game", "name" to id) }
             }
         }
-        if (st.over && playing) MonoText(S.gameOver.t, C.Red, 12, FontWeight.Bold, Modifier.padding(top = 8.dp), maxLines = 2)
+        if (st.over && playing) MonoText("GAME OVER", C.Red, 12, FontWeight.Bold, Modifier.padding(top = 8.dp), maxLines = 2)
         Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 PadKey(Icons.Default.KeyboardArrowUp) { vm.cmd("key", "k" to "up") }

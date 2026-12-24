@@ -50,22 +50,22 @@ private fun wxText(code: Int) = when {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TimeTab(vm: BoardVm) {
+fun TimeTab(vm: BoardVm, onSettings: () -> Unit) {
     val st by vm.state.collectAsStateWithLifecycle()
     val shown = st.shown
 
     SlCard(vm)
-    SpotifyCard(vm)
+    SpotifyCard(vm, onSettings)
 
     FeatureCard(
-        S.clockTitle.t, if (st.wxOk) S.clockWx.t.format(st.wxT, st.wxF, wxText(st.wxCode), st.sunrise, st.sunset) else S.clockSub.t,
+        S.clockTitle.t, if (st.wxOk) S.clockWx.t.format(st.wxT, st.wxF, wxText(st.wxCode), st.sunrise, st.sunset) else "",
         onAir = shown == "clock", onProject = { vm.cmd("view", "v" to "clock") },
     )
 
     CountdownCard(vm)
 
     FeatureCard(
-        S.timerTitle.t, if (st.timerOn) S.timerLeft.t.format(st.timerLabel, st.timerLeft / 60, st.timerLeft % 60) else S.timerSub.t,
+        S.timerTitle.t, if (st.timerOn) S.timerLeft.t.format(st.timerLabel, st.timerLeft / 60, st.timerLeft % 60) else "",
         onAir = shown == "timer", onProject = null,
     ) {
         FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -83,7 +83,7 @@ fun TimeTab(vm: BoardVm) {
     }
 
     FeatureCard(
-        S.tickerTitle.t, if (st.eurSek > 0) S.tickerRate.t.format(st.eurSek) else S.tickerSub.t,
+        S.tickerTitle.t, if (st.eurSek > 0) S.tickerRate.t.format(st.eurSek) else "",
         onAir = shown == "ticker", onProject = { vm.cmd("view", "v" to "ticker") },
     )
 }
@@ -96,7 +96,7 @@ private fun SlCard(vm: BoardVm) {
     var results by remember { mutableStateOf<List<SlSites.Site>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     FeatureCard(
-        S.slTitle.t + if (st.slSite.isNotBlank()) " — ${st.slSite}" else "", S.slSub.t,
+        S.slTitle.t + if (st.slSite.isNotBlank()) " — ${st.slSite}" else "", "",
         onAir = st.shown == "sl", onProject = { vm.cmd("view", "v" to "sl") },
     ) {
         Spacer(Modifier.height(8.dp))
@@ -136,18 +136,10 @@ private fun SlCard(vm: BoardVm) {
 }
 
 @Composable
-private fun SpotifyCard(vm: BoardVm) {
+private fun SpotifyCard(vm: BoardVm, onSettings: () -> Unit) {
     val st by vm.state.collectAsStateWithLifecycle()
-    val cfg by vm.config.collectAsStateWithLifecycle()
-    val ctx = LocalContext.current
-    val uri = LocalUriHandler.current
-    val scope = rememberCoroutineScope()
-    var clientId by remember(cfg) { mutableStateOf(cfg.optString("spClientId")) }
-    var showSetup by remember { mutableStateOf(false) }
-    val linked = cfg.optBoolean("spotifyLinked") || st.spCfg
-
     FeatureCard(
-        "Spotify Now Playing", S.spotifySub.t,
+        "Spotify", "",
         onAir = st.shown == "spotify", onProject = { vm.cmd("view", "v" to "spotify") }, live = st.spPlay,
     ) {
         if (st.spOn) {
@@ -171,28 +163,34 @@ private fun SpotifyCard(vm: BoardVm) {
                 ) { Icon(if (st.spPlay) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.Black) }
                 IconButton({ vm.cmd("sp", "a" to "next") }) { Icon(Icons.Default.SkipNext, null, tint = C.Text) }
             }
-        } else if (linked) {
-            MonoText(S.spotifyIdle.t, C.Sub, 12, modifier = Modifier.padding(top = 8.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            if (linked) S.spotifyRelink.t else S.spotifyLink.t,
-            color = C.Green, fontSize = 13.sp, modifier = Modifier.clickable { showSetup = !showSetup }.padding(vertical = 6.dp),
-        )
-        if (showSetup || (!linked && clientId.isBlank())) {
-            Text(S.spotifySteps.t.format(SpotifyAuth.REDIRECT), color = C.Sub, fontSize = 12.sp, lineHeight = 17.sp)
-            TextButton({ uri.openUri("https://developer.spotify.com/dashboard") }) { Text(S.openSpotifyDash.t, color = C.Cyan) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Field(clientId, { clientId = it.trim() }, "Client ID", Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                SmallBtn(S.connectShort.t.uppercase(), C.Green, filled = true) {
-                    if (clientId.isBlank()) return@SmallBtn
-                    // il ritorno dal browser è gestito in MainActivity (OAuth PKCE, nessun server locale)
-                    SpotifyAuth.start(ctx, clientId)
-                    showSetup = false
-                }
-            }
-        }
+        if (st.spState != "connected") Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onSettings).padding(vertical = 8.dp)) { SpotifyPill(st.spState) }
+    }
+}
+
+/** Stato sintetico del collegamento Spotify (campo spState del display). */
+@Composable
+internal fun SpotifyPill(state: String) = when (state) {
+    "connected" -> Badge(S.connected.t, C.Green)
+    "reconnecting" -> Badge(S.spReconnecting.t, C.Amber)
+    "auth_required" -> Badge(S.spAuth.t, C.Red)
+    else -> Badge(S.spUnlinked.t, C.Sub)
+}
+
+/** Collegamento dell'account (OAuth PKCE nel browser): vive nelle Impostazioni. */
+@Composable
+internal fun SpotifySetup(vm: BoardVm) {
+    val cfg by vm.config.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val uri = LocalUriHandler.current
+    var clientId by remember(cfg) { mutableStateOf(cfg.optString("spClientId")) }
+    Text(S.spotifySteps.t.format(SpotifyAuth.REDIRECT), color = C.Sub, fontSize = 12.sp, lineHeight = 17.sp)
+    TextButton({ uri.openUri("https://developer.spotify.com/dashboard") }) { Text(S.openSpotifyDash.t, color = C.Cyan) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Field(clientId, { clientId = it.trim() }, "Client ID", Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        // il ritorno dal browser è gestito in MainActivity
+        SmallBtn(S.connectShort.t.uppercase(), C.Green, filled = true) { if (clientId.isNotBlank()) SpotifyAuth.start(ctx, clientId) }
     }
 }
 
@@ -209,7 +207,7 @@ private fun CountdownCard(vm: BoardVm) {
     val now = System.currentTimeMillis() / 1000
 
     FeatureCard(
-        "Countdown", S.countdownSub.t,
+        "Countdown", "",
         onAir = st.shown == "countdown", onProject = { vm.cmd("view", "v" to "countdown") },
     ) {
         Spacer(Modifier.height(6.dp))

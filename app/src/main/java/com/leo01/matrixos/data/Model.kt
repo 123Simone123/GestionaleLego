@@ -35,13 +35,13 @@ data class BoardState(
     val off: Boolean = false,
     val night: Boolean = false,
     val nightForced: Boolean = false,
-    val bri: Int = 85,
+    val bri: Int = Fw.BRI,
     val lux: Double = -1.0,
     val ip: String = "",
     val rssi: Int = 0,
     val net: Boolean = false,
     val err: String = "",
-    val fx: String = "fire",
+    val fx: String = Fw.FX,
     val lavaPal: Int = 0,
     val place: String = "",
     val radius: Int = 25,
@@ -65,6 +65,8 @@ data class BoardState(
     val sunrise: String = "",
     val sunset: String = "",
     val spCfg: Boolean = false,
+    /** connected | reconnecting | auth_required | unconfigured */
+    val spState: String = "unconfigured",
     val spOn: Boolean = false,
     val spPlay: Boolean = false,
     val spTitle: String = "",
@@ -91,6 +93,9 @@ data class BoardState(
     val msgLeft: Int = -1,
     val msgsPending: Boolean = false,
     val cloud: Boolean = false,
+    val freeHeap: Int = 0,
+    val minFreeHeap: Int = 0,
+    val resetReason: String = "",
 ) {
     companion object {
         fun color(s: String?, def: Int = 0xFF5AC8FA.toInt()): Int = try {
@@ -116,9 +121,9 @@ data class BoardState(
                 fw = o.optString("fw"), name = o.optString("name", "LEO-01"), view = o.optString("view"),
                 shown = o.optString("shown"), label = o.optString("label"), auto = o.optBoolean("auto", true),
                 pinned = o.optBoolean("pinned"), power = o.optBoolean("power", true), off = o.optBoolean("off"),
-                night = o.optBoolean("night"), nightForced = o.optBoolean("nightForced"), bri = o.optInt("bri", 85),
-                lux = o.optDouble("lux", -1.0), ip = o.optString("ip"), rssi = o.optInt("rssi"), net = o.optBoolean("net"),
-                err = o.optString("err"), fx = o.optString("fx", "fire"), lavaPal = o.optInt("lavaPal"),
+                night = o.optBoolean("night"), nightForced = o.optBoolean("nightForced"), bri = o.optInt("bri", Fw.BRI),
+                lux = o.optDouble("lux", -1.0), ip = o.optString("ip"), rssi = o.optInt("wifiRssi", o.optInt("rssi")), net = o.optBoolean("net"),
+                err = o.optString("err"), fx = o.optString("fx", Fw.FX), lavaPal = o.optInt("lavaPal"),
                 place = o.optString("place"), radius = o.optInt("radius", 25), focus = o.optString("focus"),
                 views = o.optString("views"), sched = o.optString("sched"),
                 flights = o.optJSONArray("flights").map {
@@ -151,7 +156,9 @@ data class BoardState(
                 wxOk = wx?.optBoolean("ok") ?: false, wxT = wx?.optDouble("t", 0.0) ?: 0.0, wxF = wx?.optDouble("f", 0.0) ?: 0.0,
                 wxCode = wx?.optInt("code") ?: 0, wxWind = wx?.optDouble("wind", 0.0) ?: 0.0,
                 sunrise = wx?.optString("rise") ?: "", sunset = wx?.optString("set") ?: "",
-                spCfg = sp?.optBoolean("cfg") ?: false, spOn = sp?.optBoolean("on") ?: false, spPlay = sp?.optBoolean("play") ?: false,
+                spCfg = sp?.optBoolean("cfg") ?: false,
+                spState = o.optString("spState").ifBlank { if (sp?.optBoolean("cfg") == true) "connected" else "unconfigured" },
+                spOn = sp?.optBoolean("on") ?: false, spPlay = sp?.optBoolean("play") ?: false,
                 spTitle = sp?.optString("title") ?: "", spArtist = sp?.optString("artist") ?: "",
                 spDur = sp?.optLong("dur") ?: 0, spProg = sp?.optLong("prog") ?: 0, spImg = sp?.optString("img") ?: "",
                 eurSek = o.optDouble("fxr", 0.0),
@@ -164,6 +171,7 @@ data class BoardState(
                 msgOn = ms?.optBoolean("on") ?: false, msgLeft = ms?.optInt("left", -1) ?: -1,
                 msgsPending = o.optBoolean("msgsPending"),
                 cloud = o.optBoolean("cloud"),
+                freeHeap = o.optInt("freeHeap"), minFreeHeap = o.optInt("minFreeHeap"), resetReason = o.optString("resetReason"),
             )
         }
     }

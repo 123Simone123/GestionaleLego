@@ -30,6 +30,7 @@ import com.leo01.matrixos.data.Airlines
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.Flight
 import com.leo01.matrixos.data.FlightCodes
+import com.leo01.matrixos.data.Fw
 import com.leo01.matrixos.data.PhoneLocation
 import com.leo01.matrixos.i18n.S
 import kotlinx.coroutines.launch
@@ -66,7 +67,7 @@ fun RadarTab(vm: BoardVm) {
 
     FeatureCard(
         S.radarTitle.t,
-        "${st.place.ifBlank { cfg.optString("place") }} · " + S.kmRadius.t.format(st.radius),
+        "${st.place.ifBlank { cfg.optString("place", Fw.PLACE) }} · " + S.kmRadius.t.format(st.radius),
         onAir = shown == "radar" && st.focus.isBlank(), live = true,
         onProject = { vm.cmd("restore"); vm.cmd("view", "v" to "radar") },
     ) {
@@ -83,7 +84,7 @@ fun RadarTab(vm: BoardVm) {
     }
 
     FeatureCard(
-        S.mapTitle.t, S.mapSub.t,
+        S.mapTitle.t, "",
         onAir = shown == "map", onProject = { vm.cmd("view", "v" to "map") },
     ) {
         RadarScope(st.flights, st.radius, Modifier.padding(top = 10.dp).fillMaxWidth().height(170.dp))
@@ -95,7 +96,7 @@ fun RadarTab(vm: BoardVm) {
     WatchCard(vm)
 
     FeatureCard(
-        S.fidsTitle.t.format(st.fidsAirport), S.fidsSub.t,
+        S.fidsTitle.t.format(st.fidsAirport), "",
         onAir = shown == "fids", onProject = { vm.cmd("view", "v" to "fids") },
     ) {
         Spacer(Modifier.height(8.dp))
@@ -139,7 +140,7 @@ fun RadarTab(vm: BoardVm) {
     }
 
     FeatureCard(
-        S.statsTitle.t, S.statsSub.t,
+        S.statsTitle.t, "",
         onAir = shown == "stats", onProject = { vm.cmd("view", "v" to "stats") },
     ) {
         Spacer(Modifier.height(6.dp))
@@ -149,7 +150,6 @@ fun RadarTab(vm: BoardVm) {
         StatLine(S.statClosest.t, if (st.statClose.isBlank()) "—" else "${st.statClose} · %.1f km".format(st.statCloseKm))
     }
 
-    RadarSettings(vm)
 }
 
 @Composable
@@ -230,7 +230,7 @@ private fun WatchCard(vm: BoardVm) {
     var cs by remember { mutableStateOf("") }
     val w = st.watch
     FeatureCard(
-        S.watchTitle.t, S.watchSub.t,
+        S.watchTitle.t, "",
         onAir = st.shown == "watch", onProject = if (w?.on == true) ({ vm.cmd("view", "v" to "watch") }) else null,
     ) {
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -249,7 +249,6 @@ private fun WatchCard(vm: BoardVm) {
         if (favs.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             favs.take(4).forEach { f -> Chip(f, w?.cs == FlightCodes.flight(f), C.Amber) { vm.cmd("watch", "cs" to FlightCodes.flight(f)) } }
         }
-        Text(S.callsignNote.t, color = C.Sub, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         if (w?.on == true) {
             Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Card2).padding(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -278,15 +277,16 @@ private fun WatchCard(vm: BoardVm) {
     }
 }
 
+/** Zona, quota, scelta dell'aereo e posizione: vive nelle Impostazioni. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RadarSettings(vm: BoardVm) {
+internal fun RadarSettings(vm: BoardVm) {
     val cfg by vm.config.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var radius by remember(cfg) { mutableFloatStateOf(cfg.optInt("radiusKm", 25).toFloat()) }
-    var alt by remember(cfg) { mutableStateOf(cfg.optInt("altMin", 0).toFloat()..cfg.optInt("altMax", 45000).toFloat()) }
-    var place by remember(cfg) { mutableStateOf(cfg.optString("place")) }
+    var alt by remember(cfg) { mutableStateOf(cfg.optInt("altMin", 0).toFloat()..cfg.optInt("altMax", Fw.ALT_MAX).toFloat()) }
+    var place by remember(cfg) { mutableStateOf(cfg.optString("place", Fw.PLACE)) }
     val prio = cfg.optString("priority", "nearest")
 
     suspend fun useLocation() {
@@ -299,13 +299,12 @@ private fun RadarSettings(vm: BoardVm) {
         if (res.values.any { it }) scope.launch { useLocation() }
     }
 
-    Panel {
-        Text(S.geofenceTitle.t, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+    Column {
         SectionLabel(S.radiusKm.t.format(radius.toInt()))
         NeonSlider(radius, 1f..50f, onChange = { radius = it }, onDone = { vm.saveConfig(JSONObject().put("radiusKm", radius.toInt())) })
         SectionLabel(S.altitudeRange.t.format(alt.start.toInt(), alt.endInclusive.toInt()))
         NeonRangeSlider(
-            alt, 0f..45000f, 500f, onChange = { alt = it },
+            alt, 0f..Fw.ALT_LIMIT.toFloat(), 500f, onChange = { alt = it },
             onDone = { vm.saveConfig(JSONObject().put("altMin", alt.start.toInt()).put("altMax", alt.endInclusive.toInt())) },
         )
         SectionLabel(S.whichPlane.t)
@@ -320,7 +319,7 @@ private fun RadarSettings(vm: BoardVm) {
             Spacer(Modifier.width(8.dp))
             SmallBtn(S.save.t.uppercase()) { vm.saveConfig(JSONObject().put("place", place), S.saved.now()) }
         }
-        MonoText("%.4f, %.4f".format(cfg.optDouble("lat", 0.0), cfg.optDouble("lon", 0.0)), C.Sub, 11, modifier = Modifier.padding(top = 6.dp))
+        MonoText("%.4f, %.4f".format(cfg.optDouble("lat", Fw.LAT), cfg.optDouble("lon", Fw.LON)), C.Sub, 11, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = {

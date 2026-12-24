@@ -109,7 +109,7 @@ fun SmallBtn(text: String, color: Color = C.Cyan, filled: Boolean = false, modif
             .background(if (filled) color else color.copy(alpha = 0.08f))
             .border(1.dp, color.copy(alpha = if (filled) 1f else 0.6f), RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -176,7 +176,7 @@ fun Chip(text: String, selected: Boolean, color: Color = C.Cyan, onClick: () -> 
             .background(if (selected) color.copy(alpha = 0.18f) else C.Card2)
             .border(1.dp, if (selected) color else C.Border, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) { MonoText(text, if (selected) color else C.Sub, 11, if (selected) FontWeight.Bold else FontWeight.Normal) }
 }
 
@@ -210,7 +210,7 @@ fun NeonSlider(
     val done by rememberUpdatedState(onDone)
     fun toVal(x: Float, w: Float, pad: Float) = (range.start + ((x - pad) / (w - 2 * pad)).coerceIn(0f, 1f) * (range.endInclusive - range.start))
     Canvas(
-        modifier.fillMaxWidth().height(30.dp)
+        modifier.fillMaxWidth().height(40.dp)
             .pointerInput(range) { detectTapGestures { o -> change(toVal(o.x, size.width.toFloat(), 8.dp.toPx())); done() } }
             .pointerInput(range) {
                 detectDragGestures(onDragEnd = { done() }, onDragCancel = { done() }) { ch, _ -> change(toVal(ch.position.x, size.width.toFloat(), 8.dp.toPx())) }
@@ -245,7 +245,7 @@ fun NeonRangeSlider(
         return (Math.round(v / step) * step).coerceIn(range.start, range.endInclusive)
     }
     Canvas(
-        Modifier.fillMaxWidth().height(30.dp)
+        Modifier.fillMaxWidth().height(40.dp)
             .pointerInput(range) {
                 detectDragGestures(
                     onDragStart = { o ->

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -35,8 +36,9 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
     val open by vm.headerOpen.collectAsStateWithLifecycle()
     val linked = conn == Conn.ONLINE || conn == Conn.CLOUD
     val expanded = open || fullscreen
-    var bri by remember { mutableFloatStateOf(85f) }
+    var bri by remember { mutableFloatStateOf(st.bri.toFloat()) }
     var dragging by remember { mutableStateOf(false) }
+    var briSentAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(st.bri) { if (!dragging) bri = st.bri.toFloat() }
     var quick by remember { mutableStateOf("") }
 
@@ -61,7 +63,11 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
                 }.uppercase(),
                 C.Text, 11, FontWeight.Bold, Modifier.weight(1f),
             )
-            if (linked) {
+            if (st.shown == "snake" || st.shown == "flappy") {
+                IconButton(onClick = { vm.cmd("gameexit") }, Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Close, S.exitGame.t, tint = C.Red, modifier = Modifier.size(22.dp))
+                }
+            } else if (linked) {
                 val autoOn = st.auto && !st.pinned
                 Box(
                     Modifier.clip(RoundedCornerShape(50)).background(if (autoOn) C.Cyan.copy(alpha = 0.12f) else C.Amber.copy(alpha = 0.12f))
@@ -75,10 +81,10 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
                         .clickable(onClick = onSetup).padding(horizontal = 8.dp, vertical = 3.dp),
                 ) { MonoText(S.connectShort.t.uppercase(), C.Cyan, 10, FontWeight.Bold) }
             }
-            IconButton(onClick = { vm.cmd("power", "on" to !st.power) }, Modifier.size(32.dp)) {
+            IconButton(onClick = { vm.cmd("power", "on" to !st.power) }, Modifier.size(40.dp)) {
                 Icon(Icons.Default.PowerSettingsNew, null, tint = if (st.power) C.Green else C.Red, modifier = Modifier.size(18.dp))
             }
-            if (!fullscreen) IconButton(onClick = { vm.setHeaderOpen(!open) }, Modifier.size(32.dp)) {
+            if (!fullscreen) IconButton(onClick = { vm.setHeaderOpen(!open) }, Modifier.size(40.dp)) {
                 Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = C.Sub, modifier = Modifier.size(20.dp))
             }
         }
@@ -108,8 +114,13 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
                 Icon(Icons.Default.WbSunny, null, tint = C.Amber, modifier = Modifier.size(14.dp))
                 NeonSlider(
                     bri, 1f..100f,
-                    onChange = { dragging = true; bri = it; vm.cmd("bri", "v" to it.toInt()) },
-                    onDone = { dragging = false },
+                    onChange = {
+                        dragging = true; bri = it
+                        // mentre trascini al massimo 6 invii al secondo; il valore finale parte sempre al rilascio
+                        val now = System.currentTimeMillis()
+                        if (now - briSentAt >= 160) { briSentAt = now; vm.cmd("bri", "v" to it.toInt()) }
+                    },
+                    onDone = { dragging = false; vm.cmd("bri", "v" to bri.toInt()) },
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
                 MonoText("${bri.toInt()}%", C.Sub, 10, modifier = Modifier.width(32.dp))
@@ -119,7 +130,7 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
                 Field(quick, { quick = it.take(160) }, S.quickPlaceholder.t, Modifier.weight(1f).heightIn(min = 48.dp))
                 Spacer(Modifier.width(8.dp))
                 SmallBtn(S.send.t.uppercase(), filled = true) {
-                    if (quick.isNotBlank()) { vm.cmd("msg", "text" to quick, "color" to "#FFAA00", "anim" to "scroll", "dur" to 20); quick = "" }
+                    if (quick.isNotBlank()) { vm.cmd("msg", "text" to quick, "color" to "#FFAA00", "anim" to "scroll", "dur" to 20); quick = ""; if (linked) vm.toast.value = S.sent.now() }
                 }
             }
         }

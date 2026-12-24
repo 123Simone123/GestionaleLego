@@ -182,7 +182,7 @@ fun App(vm: BoardVm = viewModel()) {
                         when (tab) {
                             Tab.RADAR -> RadarTab(vm)
                             Tab.MSG -> MessagesTab(vm)
-                            Tab.TIME -> TimeTab(vm)
+                            Tab.TIME -> TimeTab(vm, onSettings = { screen = "settings" })
                             Tab.AMBIENT -> AmbientTab(vm)
                         }
                         // margine per non finire sotto la barra in basso

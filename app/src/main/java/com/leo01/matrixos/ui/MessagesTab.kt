@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leo01.matrixos.data.BoardVm
+import com.leo01.matrixos.data.Conn
 import com.leo01.matrixos.data.PixelImages
 import com.leo01.matrixos.i18n.I18n
 import com.leo01.matrixos.i18n.L
@@ -68,6 +69,7 @@ private fun animName(a: String) = when (a) { "plane" -> S.animPlane.t; "heart" -
 @Composable
 fun MessagesTab(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
+    val conn by vm.conn.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     var text by remember { mutableStateOf("") }
     var anim by remember { mutableStateOf("scroll") }
@@ -76,7 +78,7 @@ fun MessagesTab(vm: BoardVm) {
     var at by remember { mutableStateOf<Long?>(null) }
 
     FeatureCard(
-        S.composerTitle.t, S.composerSub.t,
+        S.composerTitle.t, "",
         onAir = st.msgOn, onProject = null,
     ) {
         SectionLabel(S.textCount.t.format(text.length))
@@ -116,7 +118,8 @@ fun MessagesTab(vm: BoardVm) {
         BigBtn(if (at == null) S.sendMessageNow.t.uppercase() else S.scheduleMessage.t.uppercase(), enabled = text.isNotBlank()) {
             val args = arrayOf<Pair<String, Any?>>("text" to text, "color" to hex(color), "anim" to anim, "dur" to dur)
             if (at != null) vm.cmd("msg", *args, "at" to at!! / 1000) else vm.cmd("msg", *args)
-            vm.toast.value = if (at != null) S.messageScheduled.now() else null
+            if (conn == Conn.ONLINE || conn == Conn.CLOUD) vm.toast.value = if (at != null) S.messageScheduled.now() else S.sent.now()
+            else vm.toast.value = S.toastUnreachable.now()
             at = null
         }
         if (st.msgsPending) Text(S.pendingMessages.t, color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
@@ -179,7 +182,7 @@ private fun PixelStudio(vm: BoardVm, onAir: Boolean) {
     }
 
     FeatureCard(
-        S.pixelTitle.t, S.pixelSub.t,
+        S.pixelTitle.t, "",
         onAir = onAir, onProject = { vm.sendCanvas(px.toIntArray()) },
     ) {
         Spacer(Modifier.height(10.dp))

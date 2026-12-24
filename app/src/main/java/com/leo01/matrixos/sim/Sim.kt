@@ -24,7 +24,7 @@ class Sim {
     private val fx = Effects(cv)
 
     var view = "ambient"
-    var fxName = "cats"
+    var fxName = "fire"
     var lavaPal: Int
         get() = fx.lavaPal
         set(v) { fx.lavaPal = v }
