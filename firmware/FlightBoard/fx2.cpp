@@ -276,88 +276,195 @@ static void fxEscalator(uint32_t now) {
   heart3(29, 0, dim565(rgb24(0xF0506E), (uint8_t)(165 + 60 * sinf(t * 2.2f))));
 }
 
+// ------------------------------------------------- strumenti per le scene
+// Seno da tabella (1 KB, una volta sola) con interpolazione: molto più leggero di sinf() per ogni pixel.
+static float lsin(float a) {
+  static float T[257];
+  static bool ready = false;
+  if (!ready) { for (int i = 0; i <= 256; i++) T[i] = sinf(i * 2 * PI / 256); ready = true; }
+  float p = a * (256 / (2 * PI));
+  int i = (int)floorf(p);
+  float f = p - i;
+  i &= 255;
+  return T[i] + (T[i + 1] - T[i]) * f;
+}
+static inline float lcos(float a) { return lsin(a + PI / 2); }
+// Angolo che fa un giro ogni `period` ms: resta preciso anche dopo settimane di accensione
+static inline float turn(uint32_t now, uint32_t period) { return (now % period) * (2 * PI / period); }
+
 // ================================================================== KOI
-// Due koi articolate da 7 segmenti con ondulazione che cresce verso la coda.
-// Tocco o trascinamento: onde concentriche e cibo dorato verso cui virano.
-static float koiCx = 32, koiCy = 16, koiTx = 32, koiTy = 16;
+// Due carpe da 10 nodi in danza Yin-Yang: opposte sulla stessa ellisse, si inseguono la coda.
+// La testa sterza con un raggio minimo, gli altri nodi la seguono a distanza fissa.
+// Ordine: acqua e onde > ombre > carpe > cibo > ninfee.
+// Tocco o trascinamento: onde concentriche e cibo dorato; ci va la carpa più vicina.
+static const int KOI_N = 10;
+static const float KOI_SEG = 1.55f;                      // distanza tra i nodi
+struct Koi { float x[KOI_N], y[KOI_N], ang, bend; };
+static Koi koi[2];
+static bool koiInit = false;
+static uint32_t koiLast = 0;
 struct Ripple { int x, y; uint32_t t; };
 static Ripple ripples[4];
 struct Food { float x, y; uint32_t t; bool on; };
 static Food food[6];
 static uint32_t lastFood = 0;
 
-static void koiPath(int f, float tt, float& x, float& y) {
-  if (f == 0) { x = koiCx + 21 * sinf(tt * 0.45f); y = koiCy + 9 * sinf(tt * 0.9f + 0.6f); }
-  else { x = koiCx + 19 * sinf(-tt * 0.39f + 2.2f); y = koiCy + 8 * sinf(tt * 0.66f + 1.3f); }
-}
-static void lily(int x, int y, int r, float notch, bool flower) {
-  cv.fillCircle(x, y, r, rgb24(0x1E7A46));
-  cv.drawCircle(x, y, r, rgb24(0x34A866));
-  for (int k = 0; k <= r; k++) {  // intaglio a V
-    cv.drawPixel(x + (int)roundf(k * cosf(notch)), y + (int)roundf(k * sinf(notch)), rgb24(0x051B2C));
-    cv.drawPixel(x + (int)roundf(k * cosf(notch + 0.35f)), y + (int)roundf(k * sinf(notch + 0.35f)), rgb24(0x051B2C));
+static void koiMove(Koi& k, float tx, float ty, float dt) {
+  float want = atan2f(ty - k.y[0], tx - k.x[0]), d = want - k.ang;
+  while (d > PI) d -= 2 * PI;
+  while (d < -PI) d += 2 * PI;
+  float turnBy = constrain(d * 3.0f, -1.9f, 1.9f);        // rad/s: niente curve a gomito
+  k.bend += (turnBy - k.bend) * min(1.0f, dt * 4);
+  k.ang += k.bend * dt;
+  if (k.ang > PI) k.ang -= 2 * PI; else if (k.ang < -PI) k.ang += 2 * PI;
+  float far = sqrtf((tx - k.x[0]) * (tx - k.x[0]) + (ty - k.y[0]) * (ty - k.y[0]));
+  float v = constrain(far * 1.3f, 3.5f, 11.0f);
+  k.x[0] += lcos(k.ang) * v * dt; k.y[0] += lsin(k.ang) * v * dt;
+  for (int i = 1; i < KOI_N; i++) {
+    float dx = k.x[i] - k.x[i - 1], dy = k.y[i] - k.y[i - 1], l = sqrtf(dx * dx + dy * dy);
+    if (l < 0.01f) { dx = -lcos(k.ang); dy = -lsin(k.ang); l = 1; }
+    k.x[i] = k.x[i - 1] + dx / l * KOI_SEG; k.y[i] = k.y[i - 1] + dy / l * KOI_SEG;
   }
-  if (flower) {
-    const uint16_t P = rgb24(0xFF8FAB);
-    cv.drawPixel(x - 1, y, P); cv.drawPixel(x + 1, y, P); cv.drawPixel(x, y - 1, P); cv.drawPixel(x, y + 1, P);
-    cv.drawPixel(x, y, C_YELLOW);
-  }
 }
-static void fxKoi(uint32_t now) {
-  float t = tsec(now);
-  int target = -1;
-  for (int i = 0; i < 6; i++) if (food[i].on && (target < 0 || food[i].t < food[target].t)) target = i;
-  if (target >= 0) { koiTx = food[target].x; koiTy = food[target].y; } else { koiTx = 32; koiTy = 16; }
-  koiCx += (koiTx - koiCx) * 0.025f; koiCy += (koiTy - koiCy) * 0.025f;
-  for (int y = 0; y < MH; y++)
-    for (int x = 0; x < MW; x++) {
-      float v = sinf(x * 0.31f + t * 1.1f) + sinf(y * 0.45f - t * 0.9f) + sinf((x + y) * 0.2f + t * 0.6f);
-      cv.drawPixel(x, y, v > 2.2f ? rgb(24, 70, 110) : v > 1.6f ? rgb(12, 46, 78) : rgb24(0x051B2C));
+
+static void softDot(float x, float y, float r, uint16_t c, float a) {
+  for (int py = (int)floorf(y - r); py <= (int)ceilf(y + r); py++)
+    for (int px = (int)floorf(x - r); px <= (int)ceilf(x + r); px++) {
+      float e = r + 0.5f - sqrtf((px - x) * (px - x) + (py - y) * (py - y));
+      if (e > 0) blend(px, py, c, min(e, 1.0f) * a);
     }
-  lily(8, 6, 4, 0.6f + sinf(t * 0.3f) * 0.1f, false);
-  lily(55, 24, 4, 3.6f, true);
-  lily(57, 5, 3, 2.0f, false);
+}
+static void softLine(float x0, float y0, float x1, float y1, uint16_t c, float a) {
+  int n = max(1, (int)ceilf(max(fabsf(x1 - x0), fabsf(y1 - y0))));
+  for (int i = 0; i <= n; i++) blend((int)roundf(x0 + (x1 - x0) * i / n), (int)roundf(y0 + (y1 - y0) * i / n), c, a * (1 - 0.45f * i / n));
+}
+
+// foglia con l'intaglio a V davvero trasparente: sotto si vedono l'acqua e le carpe
+static void lily(float x, float y, float r, float notch, bool flower) {
+  float nx = lcos(notch), ny = lsin(notch);
+  for (int py = (int)(y - r - 1); py <= (int)(y + r + 1); py++)
+    for (int px = (int)(x - r - 1); px <= (int)(x + r + 1); px++) {
+      float dx = px - x, dy = py - y, d = sqrtf(dx * dx + dy * dy), e = r + 0.5f - d;
+      if (e <= 0) continue;
+      if (d > 0.8f && (dx * nx + dy * ny) / d > 0.90f) continue;
+      float light = 0.5f - (dx + dy) / (3.2f * r);        // luce da in alto a sinistra
+      blend(px, py, mix565(rgb(18, 84, 54), rgb(70, 160, 96), light), min(e, 1.0f));
+    }
+  if (flower) {
+    softDot(x, y, 1.7f, rgb(226, 132, 160), 0.95f);
+    blend((int)roundf(x), (int)roundf(y), rgb(244, 208, 120), 1);
+  }
+}
+
+static void fxKoi(uint32_t now) {
+  float dt = koiLast ? constrain((now - koiLast) / 1000.0f, 0.0f, 0.05f) : 0.025f;
+  koiLast = now;
+  const float orbit = turn(now, 15000);
+  if (!koiInit) {
+    koiInit = true;
+    for (int f = 0; f < 2; f++) {
+      koi[f].ang = f ? -PI / 2 : PI / 2;
+      for (int i = 0; i < KOI_N; i++) { koi[f].x[i] = f ? 16 : 48; koi[f].y[i] = 16 + (f ? i : -i) * KOI_SEG; }
+    }
+  }
+  // movimento: bersagli opposti sull'ellisse; il cibo chiama la più vicina
+  int bite = -1;
+  for (int i = 0; i < 6; i++) {
+    if (food[i].on && now - food[i].t > 9000) food[i].on = false;
+    if (food[i].on && (bite < 0 || (int32_t)(food[i].t - food[bite].t) < 0)) bite = i;
+  }
+  int hungry = -1;
+  if (bite >= 0) {
+    float d[2];
+    for (int f = 0; f < 2; f++) d[f] = fabsf(koi[f].x[0] - food[bite].x) + fabsf(koi[f].y[0] - food[bite].y);
+    hungry = d[1] < d[0];
+  }
+  const float breathe = 1 + 0.12f * lsin(turn(now, 23000));
+  for (int f = 0; f < 2; f++) {
+    float a = orbit + f * PI + 0.45f;                      // un poco avanti alla testa
+    float tx = 32 + 18 * breathe * lcos(a), ty = 16 + 9 * breathe * lsin(a);
+    if (f == hungry) { tx = food[bite].x; ty = food[bite].y; }
+    koiMove(koi[f], tx, ty, dt);
+    for (auto& fd : food) if (fd.on && fabsf(fd.x - koi[f].x[0]) < 2.5f && fabsf(fd.y - koi[f].y[0]) < 2.5f) fd.on = false;
+  }
+
+  // acqua con riflessi morbidi
+  const float w1 = turn(now, 5700), w2 = turn(now, 7100), w3 = turn(now, 10500);
+  const uint16_t DEEP = rgb(5, 26, 44), LIT = rgb(26, 86, 112);
+  float sx[MW];
+  for (int x = 0; x < MW; x++) sx[x] = lsin(x * 0.31f + w1);
+  for (int y = 0; y < MH; y++) {
+    float sy = lsin(y * 0.45f - w2);
+    for (int x = 0; x < MW; x++) {
+      float v = (sx[x] + sy + lsin((x + y) * 0.2f + w3)) * 0.333f;
+      cv.drawPixel(x, y, mix565(DEEP, LIT, v > 0 ? v * v * 0.9f : 0));
+    }
+  }
   for (auto& r : ripples) {
     if (!r.t) continue;
     uint32_t a = now - r.t;
     if (a > 1400) { r.t = 0; continue; }
-    cv.drawCircle(r.x, r.y, a / 180, dim565(rgb(140, 190, 255), (uint8_t)(220 - a * 220 / 1400)));
-    if (a > 400) cv.drawCircle(r.x, r.y, (a - 400) / 180, dim565(rgb(140, 190, 255), (uint8_t)(150 - (a - 400) * 150 / 1000)));
+    for (int ring = 0; ring < 2; ring++) {
+      int32_t age = (int32_t)a - ring * 400;
+      if (age < 0) continue;
+      float rad = age / 170.0f, al = (1 - a / 1400.0f) * (ring ? 0.4f : 0.65f);
+      for (int k = 0; k < 24; k++) blend((int)roundf(r.x + rad * lcos(k * PI / 12)), (int)roundf(r.y + rad * lsin(k * PI / 12)), rgb(150, 200, 230), al);
+    }
   }
-  static const uint16_t SKIN[2][8] = {
-    {rgb24(0xF8FAFC), rgb24(0xFF551A), rgb24(0xF8FAFC), rgb24(0xFF551A), rgb24(0xFF551A), rgb24(0xF8FAFC), rgb24(0xF8FAFC), rgb24(0xF8FAFC)},
-    {rgb24(0xFFB81C), rgb24(0xFFB81C), rgb24(0x1E2430), rgb24(0xFFB81C), rgb24(0xFFB81C), rgb24(0x1E2430), rgb24(0xFFB81C), rgb24(0xFFD166)},
-  };
+
+  // corpo disegnato: nodi spostati di lato da un'onda che cresce verso la coda
+  static const float RAD[KOI_N] = {0.9f, 1.45f, 1.75f, 1.8f, 1.65f, 1.4f, 1.1f, 0.8f, 0.55f, 0.4f};
+  static float bx[2][KOI_N], by[2][KOI_N];
+  const float swim = turn(now, 1150);
+  for (int f = 0; f < 2; f++)
+    for (int i = 0; i < KOI_N; i++) {
+      const Koi& k = koi[f];
+      int p = max(i - 1, 0), q = min(i + 1, KOI_N - 1);
+      float dx = k.x[p] - k.x[q], dy = k.y[p] - k.y[q], l = sqrtf(dx * dx + dy * dy) + 0.001f;
+      float lat = lsin(swim - i * 0.62f + f * 2.1f) * i * i * 0.021f;
+      bx[f][i] = k.x[i] - dy / l * lat; by[f][i] = k.y[i] + dx / l * lat;
+    }
+  // ombre sul fondale: si sommano in una maschera, così le parti sovrapposte non si scuriscono due volte
+  static uint8_t shade[MH][MW];
+  memset(shade, 0, sizeof(shade));
+  for (int f = 0; f < 2; f++)
+    for (int i = 0; i < KOI_N; i++) {
+      float cx = bx[f][i] + 2.5f, cy = by[f][i] + 3.0f, r = RAD[i] + 0.4f;
+      for (int y = max(0, (int)(cy - r)); y <= min(MH - 1, (int)(cy + r + 1)); y++)
+        for (int x = max(0, (int)(cx - r)); x <= min(MW - 1, (int)(cx + r + 1)); x++) {
+          float e = r + 0.5f - sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy));
+          if (e > 0) shade[y][x] = max<int>(shade[y][x], (int)(min(e, 1.0f) * 175));
+        }
+    }
+  for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) if (shade[y][x]) blend(x, y, rgb(1, 7, 14), shade[y][x] / 255.0f);
+
+  // livree: yang avorio e corallo, yin ardesia e oro
+  static const uint32_t SKIN[2][KOI_N] = {
+    {0xE2D8CC, 0xE2D8CC, 0xE0603A, 0xE0603A, 0xE2D8CC, 0xE2D8CC, 0xE0603A, 0xE2D8CC, 0xE2D8CC, 0xD8CCC0},
+    {0xE8AA3C, 0x5C5A92, 0x5C5A92, 0xE8AA3C, 0x5C5A92, 0x5C5A92, 0x5C5A92, 0xE8AA3C, 0x7674AC, 0x8E8CC0}};
   for (int f = 0; f < 2; f++) {
-    float px[7], py[7];
-    for (int i = 0; i < 7; i++) {
-      float x0, y0, x1, y1;
-      koiPath(f, t - i * 0.17f, x0, y0);
-      koiPath(f, t - i * 0.17f - 0.05f, x1, y1);
-      float dx = x0 - x1, dy = y0 - y1, l = sqrtf(dx * dx + dy * dy) + 0.001f;
-      float lat = sinf(t * 7.5f - i * 0.8f + f * 2.1f) * (i * 0.38f);
-      px[i] = x0 - dy / l * lat; py[i] = y0 + dx / l * lat;
+    const uint16_t FIN = f ? rgb(150, 146, 200) : rgb(236, 206, 190);
+    // coda a ventaglio
+    float dx = bx[f][KOI_N - 1] - bx[f][KOI_N - 3], dy = by[f][KOI_N - 1] - by[f][KOI_N - 3];
+    float ta = atan2f(dy, dx) + lsin(swim - 6.0f + f * 2.1f) * 0.45f;
+    for (int s = -1; s <= 1; s += 2)
+      softLine(bx[f][KOI_N - 1], by[f][KOI_N - 1], bx[f][KOI_N - 1] + lcos(ta + s * 0.45f) * 3, by[f][KOI_N - 1] + lsin(ta + s * 0.45f) * 3, FIN, 0.8f);
+    // pinne pettorali: remano, e in curva quella interna si apre di più
+    float ha = atan2f(by[f][1] - by[f][3], bx[f][1] - bx[f][3]);
+    for (int s = -1; s <= 1; s += 2) {
+      float open = 2.0f + 0.32f * lsin(swim * 1 + (s > 0 ? 0 : 0.9f) + f) - s * koi[f].bend * 0.22f;
+      float rx = bx[f][2] - lsin(ha) * s * 1.6f, ry = by[f][2] + lcos(ha) * s * 1.6f;
+      softLine(rx, ry, rx + lcos(ha + s * open) * 2.8f, ry + lsin(ha + s * open) * 2.8f, FIN, 0.8f);
     }
-    for (int i = 6; i >= 0; i--) {
-      float dx = i ? px[i - 1] - px[i] : px[0] - px[1], dy = i ? py[i - 1] - py[i] : py[0] - py[1];
-      float l = sqrtf(dx * dx + dy * dy) + 0.001f, nx = -dy / l, ny = dx / l;
-      int w = i <= 1 ? 2 : i <= 4 ? 3 : 1;   // muso 2, corpo 3, coda 1
-      uint16_t c = SKIN[f][i];
-      for (int k = 0; k < w; k++) {
-        float o = k - (w - 1) / 2.0f;
-        cv.drawPixel((int)roundf(px[i] + nx * o), (int)roundf(py[i] + ny * o), c);
-      }
-    }
-    float dx = px[5] - px[6], dy = py[5] - py[6], l = sqrtf(dx * dx + dy * dy) + 0.001f;
-    float wag = sinf(t * 9 + f * 2) * 1.5f;
-    cv.drawPixel((int)roundf(px[6] - dx / l - dy / l * wag), (int)roundf(py[6] - dy / l + dx / l * wag), SKIN[f][7]);
-    for (auto& fd : food) if (fd.on && fabsf(fd.x - px[0]) < 2 && fabsf(fd.y - py[0]) < 2) fd.on = false;
+    for (int i = KOI_N - 1; i >= 0; i--) softDot(bx[f][i], by[f][i], RAD[i], rgb24(SKIN[f][i]), 1);
   }
-  for (auto& fd : food) {
-    if (!fd.on) continue;
-    if (now - fd.t > 9000) { fd.on = false; continue; }
-    cv.drawPixel((int)fd.x, (int)fd.y, ((now / 300) % 2) ? rgb24(0xFFD166) : rgb24(0xE0A82E));
-  }
+  for (auto& fd : food)
+    if (fd.on) blend((int)fd.x, (int)fd.y, rgb(255, 209, 102), 0.75f + 0.25f * lsin(turn(now, 900)));
+
+  const float bob = lsin(turn(now, 6100)) * 0.4f;
+  lily(7, 5 + bob, 4.6f, 0.7f, false);
+  lily(56, 26 - bob, 5.0f, 3.7f, true);
+  lily(60, 4 + bob, 3.2f, 2.2f, false);
 }
 
 // =============================================================== MEDUSE
