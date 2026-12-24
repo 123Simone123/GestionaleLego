@@ -588,33 +588,48 @@ static void fxJelly(uint32_t now) {
 }
 
 // ============================================================== AURORA
-// Tende verticali ondeggianti: smeraldo in basso, ciano e viola in alto, pini nordici davanti.
+// Due sipari di luce appesi in cielo. Per ogni colonna: un orlo inferiore netto, smeraldo, e raggi verticali
+// che salgono sfumando in ciano, viola e indaco. Le pieghe nascono da onde lente a passi diversi lungo X.
 static void fxAurora2(uint32_t now) {
-  float t = tsec(now);
-  cv.fillScreen(rgb(2, 4, 14));
-  for (int i = 0; i < 16; i++) {
-    int x = (i * 37 + 11) % MW, y = (i * 13 + 3) % 14;
-    if (sinf(t * 2 + i) > 0.1f) cv.drawPixel(x, y, dim565(C_WHITE, 110));
-  }
-  const uint16_t EM = rgb24(0x10B981), CY = rgb24(0x06B6D4), VI = rgb24(0xA855F7);
+  for (int y = 0; y < MH; y++) cv.drawFastHLine(0, y, MW, mix565(rgb(4, 6, 22), rgb(6, 16, 30), y / 31.0f));
+  static const uint8_t ST[][2] = {{4, 3}, {13, 1}, {19, 6}, {27, 2}, {36, 4}, {43, 1}, {50, 6}, {57, 2}, {61, 8}, {9, 9}};
+  for (int i = 0; i < 10; i++) blend(ST[i][0], ST[i][1], rgb(200, 210, 235), 0.28f + 0.22f * lsin(turn(now, 4200 + i * 510) + i * 2.0f));
+  // tempi lenti: un respiro completo dura da 17 a 47 secondi
+  const float a1 = turn(now, 31000), a2 = turn(now, 19000), a3 = turn(now, 47000), a4 = turn(now, 23000), a5 = turn(now, 17000);
   for (int x = 0; x < MW; x++) {
-    float yBase = 17 + sinf(x * 0.14f + t * 1.3f) * 3.5f + cosf(x * 0.07f - t * 0.8f) * 2.5f;
-    float h = 9 + 4 * sinf(x * 0.23f + t * 0.9f) + 2 * sinf(x * 0.51f - t * 1.7f);
-    float shimmer = 0.7f + 0.3f * sinf(x * 0.6f + t * 4.0f);
+    float r[MH] = {0}, g[MH] = {0}, b[MH] = {0};
+    for (int s = 0; s < 2; s++) {
+      const float o = s * 2.4f, u = x + 5 * lsin(x * 0.07f + a1 + o);   // la stoffa si stira e si addensa
+      const float base = (s ? 18.0f : 24.5f) + 2.6f * lsin(x * 0.085f + a2 + o) + 1.3f * lsin(x * 0.19f - a4 + o);
+      const float high = (s ? 14.0f : 20.0f) + 3.0f * lsin(x * 0.12f - a3 + o);
+      const float fold = 0.5f + 0.5f * lsin(u * 0.42f + a5 + o), ray = 0.5f + 0.5f * lsin(u * 1.15f - a2 * 2 + o);
+      const float drape = 0.5f + 0.5f * lsin(x * 0.055f - a1 + o * 1.7f);
+      const float power = (0.22f + 0.58f * fold * fold + 0.20f * ray) * (0.35f + 0.65f * drape) * (s ? 0.95f : 1.45f);
+      for (int y = max(0, (int)(base - high)); y <= min(MH - 1, (int)base + 1); y++) {
+        float k = (base - y) / high;                                    // 0 all'orlo, 1 in cima
+        float v = k < 0 ? max(0.0f, 1 + k * high) * 0.7f : (1 - k) * (1 - k * 0.12f);
+        v *= power;
+        if (k < 0) k = 0;
+        // smeraldo -> acquamarina -> ciano -> viola -> indaco
+        float cr, cg, cb;
+        if (k < 0.30f) { float q = k / 0.30f; cr = 30 + 8 * q; cg = 190 - 24 * q; cb = 112 + 66 * q; }
+        else if (k < 0.55f) { float q = (k - 0.30f) / 0.25f; cr = 38 + 112 * q; cg = 166 - 86 * q; cb = 178 + 42 * q; }
+        else { float q = (k - 0.55f) / 0.45f; cr = 150 - 50 * q; cg = 80 - 26 * q; cb = 220 - 40 * q; }
+        r[y] += cr * v; g[y] += cg * v; b[y] += cb * v;
+      }
+    }
     for (int y = 0; y < MH; y++) {
-      float d = yBase - y;
-      if (d < -1 || d > h) continue;
-      float k = constrain(d / h, 0.0f, 1.0f);
-      uint16_t c = k < 0.5f ? mix565(EM, CY, k * 2) : mix565(CY, VI, (k - 0.5f) * 2);
-      float inten = (d < 0 ? 0.5f : 1.0f - k * 0.75f) * shimmer;
-      cv.drawPixel(x, y, dim565(c, (uint8_t)(inten * 255)));
+      if (r[y] + g[y] + b[y] < 1) continue;
+      uint16_t p = cv.getPixel(x, y);
+      cv.drawPixel(x, y, rgb(min(205, r565(p) + (int)r[y]), min(215, g565(p) + (int)g[y]), min(210, b565(p) + (int)b[y])));
     }
   }
+  // bosco in silhouette
   static const uint8_t PX[] = {2, 9, 15, 22, 30, 37, 44, 51, 58, 63};
   static const uint8_t PH[] = {6, 4, 6, 5, 4, 6, 5, 6, 4, 5};
   for (int i = 0; i < 10; i++)
-    for (int k = 0; k < PH[i]; k++) cv.drawFastHLine(PX[i] - k / 2, 32 - PH[i] + k, k / 2 * 2 + 1, rgb(8, 34, 24));
-  cv.drawFastHLine(0, 31, MW, rgb(30, 40, 50));
+    for (int k = 0; k < PH[i]; k++) cv.drawFastHLine(PX[i] - k / 2, 32 - PH[i] + k, k / 2 * 2 + 1, rgb(5, 22, 20));
+  cv.drawFastHLine(0, 31, MW, rgb(20, 34, 40));
 }
 
 // ============================================================= NEBULOSA
