@@ -194,19 +194,43 @@ static void fxPlasma(uint32_t now) {
 }
 
 // ------------------------------------------------------------- starfield
+// Viaggio in 3D verso un punto di fuga al centro: x e y restano fissi, z scende a velocità costante
+// e la prospettiva fa accelerare le stelle. La scia unisce il punto di adesso a dov'era poco prima.
+static const float STAR_FAR = 9.0f, STAR_NEAR = 0.35f, STAR_TAIL = 0.55f, STAR_K = 26.0f;
 struct Star { float x, y, z; };
-static Star stars[60];
+static Star stars[56];
 static bool starsInit = false;
+static void starSpawn(Star& s, float z) {
+  do { s.x = random(-1500, 1501) / 100.0f; s.y = random(-800, 801) / 100.0f; } while (fabsf(s.x) < 0.5f && fabsf(s.y) < 0.5f);  // mai incontro all'occhio
+  s.z = z;
+}
+static void starPixel(int x, int y, uint8_t r, uint8_t g, uint8_t b) {  // dove due scie si toccano vince la più chiara
+  if (x < 0 || y < 0 || x >= MW || y >= MH) return;
+  uint16_t p = cv.getPixel(x, y);
+  cv.drawPixel(x, y, rgb(max(r, r565(p)), max(g, g565(p)), max(b, b565(p))));
+}
 static void fxStarfield(uint32_t now) {
   float dt = frameDt(now);
-  if (!starsInit) { starsInit = true; for (auto& s : stars) { s.x = random(-100, 100) / 10.0f; s.y = random(-100, 100) / 10.0f; s.z = random(1, 100) / 10.0f; } }
+  if (!starsInit) { starsInit = true; for (auto& s : stars) starSpawn(s, STAR_NEAR + random(1, 866) / 100.0f); }
+  cv.fillScreen(rgb(1, 2, 10));
   for (auto& s : stars) {
-    s.z -= dt * 4;
-    if (s.z < 0.2f) { s.x = random(-100, 100) / 10.0f; s.y = random(-100, 100) / 10.0f; s.z = 10; }
-    int x = 32 + (int)(s.x / s.z * 12), y = 16 + (int)(s.y / s.z * 12);
-    if (x < 0 || x >= MW || y < 0 || y >= MH) { s.z = 0; continue; }
-    uint8_t v = (uint8_t)constrain(255 - s.z * 22, 40.0f, 255.0f);
-    cv.drawPixel(x, y, rgb(v, v, 255));
+    s.z -= dt * 1.15f;
+    if (!(s.z > STAR_NEAR)) starSpawn(s, STAR_FAR);        // z resta sempre positivo, anche con un valore guasto
+    const float x1 = 31.5f + s.x / s.z * STAR_K * 0.5f, y1 = 15.5f + s.y / s.z * STAR_K * 0.5f;
+    const float zp = s.z + STAR_TAIL;
+    const float x0 = 31.5f + s.x / zp * STAR_K * 0.5f, y0 = 15.5f + s.y / zp * STAR_K * 0.5f;
+    if (x0 < -1 || x0 > MW || y0 < -1 || y0 > MH) { starSpawn(s, STAR_FAR); continue; }  // uscita anche la coda
+    const float near = 1 - (s.z - STAR_NEAR) / (STAR_FAR - STAR_NEAR);   // 0 lontana, 1 vicina
+    const float fade = min(1.0f, (STAR_FAR - s.z) * 0.8f);               // nasce piano in fondo
+    const float lum = (0.14f + 0.86f * near * sqrtf(near)) * fade;
+    const float len = max(fabsf(x1 - x0), fabsf(y1 - y0));
+    const int n = constrain((int)ceilf(len), 1, 12);
+    for (int i = 0; i <= n; i++) {
+      float k = (float)i / n;                                            // 0 coda, 1 testa
+      if (len < 1 && i < n) continue;                                    // lontana: un solo pixel
+      float v = lum * k * k;
+      starPixel((int)roundf(x0 + (x1 - x0) * k), (int)roundf(y0 + (y1 - y0) * k), (uint8_t)(v * (150 + 62 * k)), (uint8_t)(v * (180 + 36 * k)), (uint8_t)(v * 236));
+    }
   }
 }
 
