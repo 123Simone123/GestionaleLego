@@ -188,68 +188,92 @@ static void fxCats(uint32_t now) {
 }
 
 // ======================================================== SCALA MOBILE
-// Coppia abbracciata ferma sui gradini, controluce dorato; cielo, stelle, pilastri e gradini scorrono.
-static int rampY(int x) { return (int)roundf(30 - x * 20.0f / 63); }
+// La camera sale con la coppia: gradini e figure stanno fermi tra loro (i piedi non scivolano mai),
+// mentre stazione, corrimano e fianco della scala scorrono verso il basso a sinistra.
+// Ordine: cielo > pilastri > balaustra e corrimano > gradini > coppia. Davanti alla coppia non c'è nulla.
+static const int STEP_W = 6, STEP_H = 2;                    // pedata e alzata, in pixel
+static int treadY(int x) { return 30 - (x / STEP_W) * STEP_H; }  // piano d'appoggio sotto la colonna x
+
+// H/h capelli e barba di lui, F pelle, N/n cappotto, T pantaloni, Q scarpe,
+// R/r capelli di lei, C/c cappotto, J gambe, g luce calda sul bordo
+static const int DUO_W = 13, DUO_H = 18, DUO_X = 24, DUO_Y = 4;
+static const char* const DUO[DUO_H] = {
+  "..HHH........",
+  ".HHHH...RRR..",
+  ".HHFF..RRRRR.",
+  ".HFFF..FFRRR.",
+  "..FFF..FFRRR.",
+  "..gF....FRRr.",
+  ".NNNN..CCRRr.",
+  "gNNNNNCCCCRr.",
+  "gNNNNNNNNnCr.",
+  "gNNNCCCCCnCg.",
+  "gNNNNnCCCCCg.",
+  "gNNNNnCCCCCg.",
+  ".NNNN.CCCCCg.",
+  ".TTTT..CCCc..",
+  ".TT.TT.JJ.JJ.",
+  ".TT.TT.QQ.QQ.",
+  ".TT.TT.......",
+  ".QQ.QQ.......",
+};
 
 static void fxEscalator(uint32_t now) {
-  float t = tsec(now);
-  const uint16_t top = rgb24(0x0B132B), bot = rgb24(0xC86D3B);
-  for (int y = 0; y < MH; y++) cv.drawFastHLine(0, y, MW, mix565(top, bot, y / 31.0f));
-  // stelle lente (parallasse lontana)
-  static const uint8_t ST[][2] = {{5, 2}, {17, 5}, {29, 1}, {41, 4}, {58, 2}, {11, 8}, {36, 7}, {62, 6}, {23, 9}, {47, 9}};
-  int so = (int)floorf(t * 1.5f);
-  for (int i = 0; i < 10; i++) {
-    int x = ((ST[i][0] - so) % MW + MW) % MW;
-    cv.drawPixel(x, ST[i][1], dim565(C_WHITE, (uint8_t)(110 + 90 * (0.5f + 0.5f * sinf(t * 2 + i)))));
+  const float t = tsec(now);
+  // tramonto dietro la vetrata
+  const uint16_t top = rgb24(0x0E1430), mid = rgb24(0x5A3350), bot = rgb24(0xB86A3C);
+  for (int y = 0; y < MH; y++) cv.drawFastHLine(0, y, MW, y < 16 ? mix565(top, mid, y / 16.0f) : mix565(mid, bot, (y - 16) / 15.0f));
+  static const uint8_t ST[][2] = {{5, 2}, {17, 5}, {41, 1}, {58, 3}, {11, 8}, {62, 7}, {20, 1}, {47, 9}};
+  const int so = (int)(now / 700 % MW);
+  for (int i = 0; i < 8; i++) blend((ST[i][0] - so + MW) % MW, ST[i][1], rgb24(0xFFE9C8), 0.35f + 0.35f * (0.5f + 0.5f * sinf(t * 1.2f + i)));
+  cv.fillCircle(11, 6, 3, rgb24(0xF2DDA4));
+  // la stazione scorre a pixel interi: niente bordi che tremano
+  const int slide = (int)(now / 110 % 18);
+  for (int x0 = -slide; x0 < MW; x0 += 18) {
+    const int d = min(max(x0, 0) / STEP_W * STEP_H, 20);
+    for (int k = 0; k < 2; k++)
+      if (x0 + k >= 0 && x0 + k < MW) cv.drawFastVLine(x0 + k, 9, 21 - d > 0 ? 21 - d : 0, rgb24(k ? 0x2E2A44 : 0x3E3858));
+    blend(x0 + 9, 12, rgb24(0xFFD890), 0.9f); blend(x0 + 8, 12, rgb24(0xFFD890), 0.35f); blend(x0 + 10, 12, rgb24(0xFFD890), 0.35f);
   }
-  // luna piccola in alto a destra
-  cv.fillCircle(50, 6, 3, rgb24(0xFFF3C4));
-  // pilastri e luci della stazione (parallasse veloce, dietro la rampa)
-  float po = fmodf(t * 9.0f, 16.0f);
-  for (int i = -1; i < 6; i++) {
-    int x = (int)(i * 16 - po + 16);
-    int ry = rampY(constrain(x, 0, 63));
-    cv.fillRect(x, 12, 2, ry - 12, rgb24(0x3B4A66));
-    cv.drawPixel(x + 6, 13, rgb24(0xFFE8A3));
-    cv.drawPixel(x + 10, 15, rgb24(0xFFC46B));
-  }
-  // corrimano con LED che salgono
-  int step = (now / 75) % 8;
+  // balaustra di vetro e corrimano, dietro la coppia; le luci scorrono lungo il bordo
+  const int flow = (int)(now / 110 % 9);
   for (int x = 0; x < MW; x++) {
-    int y = rampY(x) - 7;
-    bool led = ((x - step) % 8 + 8) % 8 == 0;
-    cv.drawPixel(x, y, led ? rgb24(0xFFD166) : rgb24(0x1B2233));
+    const int ry = 22 - x / 3;                              // stessa pendenza dei gradini, 8 px più su
+    for (int y = ry + 2; y < treadY(x); y++) blend(x, y, rgb24(0x8FA6C8), 0.16f);
+    cv.drawPixel(x, ry, (x + flow) % 9 < 2 ? rgb24(0xFFC765) : rgb24(0x8A6A4C));
+    cv.drawPixel(x, ry + 1, rgb24(0x3A2C2A));
   }
-  // rampa: gradini metallici che avanzano verso l'alto a destra
+  // gradini
   for (int x = 0; x < MW; x++) {
-    int y = rampY(x);
-    cv.drawFastVLine(x, y, MH - y, rgb24(0x2B3342));
-    cv.drawPixel(x, y, rgb24(0x94A3B8));
-    if (((x - step) % 8 + 8) % 8 == 0) { cv.drawPixel(x, y + 1, rgb24(0x94A3B8)); cv.drawPixel(x, y + 2, rgb24(0x475569)); }
+    const int y = treadY(x), k = x % STEP_W;
+    cv.drawPixel(x, y, k == 0 ? rgb24(0xE8C27A) : rgb24(0xA9A8B4));       // bordo giallo e pedata
+    cv.drawPixel(x, y + 1, k == 0 ? rgb24(0x4A4652) : rgb24(0x6E6C7A));
+    if (y + 2 < MH) cv.drawFastVLine(x, y + 2, MH - y - 2, rgb24(0x262433));
+    if (y + 4 < MH && (x + slide) % 18 == 0) cv.drawPixel(x, y + 4, rgb24(0xD89A4E));  // luci sul fianco
   }
-  // gradini su cui poggiano i piedi
-  cv.drawFastHLine(24, 22, 7, rgb24(0x94A3B8));
-  cv.drawFastHLine(30, 20, 6, rgb24(0x94A3B8));
-  const uint16_t D = rgb24(0x0F1420), G = rgb24(0xFFD166);
-  // persona 1 (sinistra): testa inclinata a destra, piedi sul gradino a y = 21
-  cv.fillRect(27, 8, 3, 3, D);
-  cv.fillRect(26, 11, 4, 1, D);
-  cv.fillRect(26, 12, 5, 7, D);
-  cv.drawFastVLine(26, 19, 3, D); cv.drawFastVLine(28, 19, 3, D);
-  cv.drawPixel(25, 21, D); cv.drawPixel(29, 21, D);
-  // persona 2 (destra), un gradino più su: piedi a y = 19, testa verso sinistra
-  cv.fillRect(31, 6, 3, 3, D);
-  cv.fillRect(31, 9, 4, 1, D);
-  cv.fillRect(30, 10, 5, 7, D);
-  cv.drawFastHLine(27, 12, 4, D); cv.drawFastHLine(27, 13, 4, D);   // braccio attorno alle spalle
-  cv.drawFastVLine(31, 17, 3, D); cv.drawFastVLine(33, 17, 3, D);
-  cv.drawPixel(34, 19, D); cv.drawPixel(30, 19, D);
-  // controluce dorato sui profili esterni
-  cv.drawPixel(27, 8, G); cv.drawPixel(26, 9, G); cv.drawFastVLine(25, 12, 6, G); cv.drawPixel(26, 11, G);
-  cv.drawPixel(33, 6, G); cv.drawPixel(34, 7, G); cv.drawFastVLine(35, 10, 6, G); cv.drawPixel(35, 9, G);
-  // cuore che pulsa sopra di loro
-  float beat = fabsf(sinf(t * 2.6f));
-  heart3(29, 2 - (beat > 0.7f ? 1 : 0), dim565(rgb24(0xFF4D79), (uint8_t)(150 + beat * 105)));
+  // coppia: lui sul gradino x 24..29 (y 22), lei su quello dopo x 30..35 (y 20)
+  for (int y = 0; y < DUO_H; y++)
+    for (int x = 0; x < DUO_W; x++) {
+      uint32_t c;
+      switch (DUO[y][x]) {
+        case 'H': c = 0x3A2418; break;
+        case 'F': c = 0xE0A67E; break;
+        case 'N': c = 0x2E4A86; break;
+        case 'n': c = 0x20345E; break;
+        case 'T': c = 0x46527A; break;
+        case 'R': c = 0xA04A24; break;
+        case 'r': c = 0x7A3418; break;
+        case 'C': c = 0xC23A48; break;
+        case 'c': c = 0x8E2834; break;
+        case 'J': c = 0x86566A; break;
+        case 'Q': c = 0x1C1A24; break;
+        case 'g': c = 0xFFC870; break;
+        default: continue;
+      }
+      cv.drawPixel(DUO_X + x, DUO_Y + y, rgb24(c));
+    }
+  // un cuore piccolo e tranquillo tra le due teste
+  heart3(29, 0, dim565(rgb24(0xF0506E), (uint8_t)(165 + 60 * sinf(t * 2.2f))));
 }
 
 // ================================================================== KOI
