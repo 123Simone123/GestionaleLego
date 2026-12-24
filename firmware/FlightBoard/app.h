@@ -93,6 +93,8 @@ struct Config {
   String views = "radar,map,metar,clock,sl,spotify";
   int dwell = 12;
   int flightCardSec = 90;    // durata della scheda volo automatica, secondi (15..300)
+  int flightCooldownSec = 240;  // pausa dopo la chiusura di una scheda, secondi (0..900)
+  int flightDedupeSec = 1200;   // lo stesso aereo non riapre una scheda, secondi (60..7200)
   bool autoCycle = true;
   String schedule = "[]";    // [{"d":"12345","s":"07:00","e":"08:30","v":"sl,clock"}], v: elenco viste | night | off
   String countdowns = "[]";  // [{"n":"LEFT SEAT","t":1767225600,"i":"plane"}]
@@ -128,7 +130,12 @@ struct Flight {
   float lat = 0, lon = 0, dist = 0;
   int brg = 0;
   bool ground = false;
+  bool altOk = true, gsOk = true;  // false = dato assente o non plausibile nel payload
 };
+// Volo che merita una scheda: lo prepara il fetch (core 0), decide il loop (core 1)
+enum { FP_ALERT = 1, FP_EMERGENCY = 2, FP_WATCH = 3, FP_MANUAL = 4 };  // da FP_WATCH in su ignora il cooldown
+struct FlightCand { Flight f; uint8_t pri = FP_ALERT; };
+static const uint32_t PENDING_FLIGHT_TTL_S = 75;
 struct Metar {
   char id[6] = "";
   char cat[6] = "";
@@ -167,6 +174,8 @@ struct Stats {
 };
 struct Data {
   std::vector<Flight> flights;
+  std::vector<FlightCand> cands;  // dal più importante e vicino; candsNew = da valutare
+  bool candsNew = false;
   Metar metar[3]; int nMetar = 0;
   FidsRow fids[8]; int nFids = 0; char fidsErr[40] = "";
   SlRow sl[8]; int nSl = 0; char slErr[40] = "";

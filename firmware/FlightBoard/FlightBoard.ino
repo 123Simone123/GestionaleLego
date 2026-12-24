@@ -22,6 +22,8 @@ static uint32_t rebootAt = 0, saveAt = 0;
 // Stato usato solo dal loop (core 1); da D.flights (core 0) si copia sempre sotto mutex.
 static Flight cardFlight;
 static int cardSec = 0;
+static bool cooling = false;      // pausa tra due schede automatiche, parte alla chiusura
+static uint32_t cooldownAt = 0;
 
 bool hasActiveFlight() {
   return cardSec > 0 && ui.interruptView == "radar" && (int32_t)(ui.interruptUntil - millis()) > 0;
@@ -32,28 +34,114 @@ int getActiveFlightDurationSec() { return hasActiveFlight() ? cardSec : 0; }
 void onFlightDismissed() {
   if (!cardSec) return;
   cardSec = 0;
+  cooling = true;
+  cooldownAt = millis();
   ui.interruptView = "";
   if (ui.focusUntil) { ui.focusHex[0] = 0; ui.focusUntil = 0; }  // non tocca un volo scelto dall'app
   ui.viewSince = millis();  // la vista che torna sotto riparte con il suo tempo pieno
 }
 
-static void startFlightCard(const char* hex) {
-  Flight f;
-  bool found = false;
-  {
-    Lock l;
-    for (auto& x : D.flights) if (!strcmp(x.hex, hex)) { f = x; found = true; break; }
-  }
-  if (!found) return;
+static bool sameFlight(const char* hexA, const char* csA, const Flight& b) {
+  if (hexA[0] && b.hex[0]) return !strcmp(hexA, b.hex);
+  return csA[0] && !strcmp(csA, b.cs);
+}
+
+// Ultimi aerei già mostrati (o scartati dalla coda). Le voci scadute si liberano a ogni giro,
+// quindi le differenze tra millis() restano corrette anche dopo il rollover.
+struct SeenFlight { char hex[8]; char cs[10]; uint32_t at; bool used; };
+static SeenFlight seenRing[16];
+static int seenNext = 0;
+
+static bool recentlySeen(const Flight& f) {
+  for (auto& s : seenRing) if (s.used && sameFlight(s.hex, s.cs, f)) return true;
+  return false;
+}
+
+static void markSeen(const Flight& f, uint32_t now) {
+  SeenFlight* slot = nullptr;
+  for (auto& s : seenRing) if (s.used && sameFlight(s.hex, s.cs, f)) slot = &s;
+  if (!slot) { slot = &seenRing[seenNext]; seenNext = (seenNext + 1) % 16; }
+  strlcpy(slot->hex, f.hex, sizeof(slot->hex));
+  strlcpy(slot->cs, f.cs, sizeof(slot->cs));
+  slot->at = now;
+  slot->used = true;
+}
+
+static struct { bool on = false; FlightCand c; uint32_t at = 0; } pendingFlight;
+
+static void startFlightCard(const Flight& f) {
   uint32_t now = millis();
   cardFlight = f;
   cardSec = cfg.flightCardSec;
   uint32_t until = now + (uint32_t)cardSec * 1000UL;
-  strlcpy(ui.focusHex, hex, sizeof(ui.focusHex));
+  strlcpy(ui.focusHex, f.hex, sizeof(ui.focusHex));
   ui.focusUntil = until;
   ui.interruptView = "radar";
   ui.interruptUntil = until;
   ui.wakeUntil = until;
+  markSeen(f, now);
+}
+
+// di notte o a schermo spento nessuna scheda
+static bool flightsSuppressed() { return !ui.power || ui.nightActive || ui.schedMode == "off"; }
+
+// schermo occupato; il blocco (pin) ferma solo le schede automatiche
+static bool screenBusy(uint8_t pri) { return ui.msgOn || ui.game.length() || (ui.pinned && pri < FP_WATCH); }
+
+// Un solo posto in coda: vince il più importante, a parità il più vicino. Il TTL conta dal primo rilevamento.
+static void offerPending(const FlightCand& c, uint32_t now) {
+  if (pendingFlight.on) {
+    if (sameFlight(pendingFlight.c.f.hex, pendingFlight.c.f.cs, c.f)) {
+      pendingFlight.c.f = c.f;
+      pendingFlight.c.pri = max(pendingFlight.c.pri, c.pri);
+      return;
+    }
+    const FlightCand& p = pendingFlight.c;
+    bool better = c.pri > p.pri || (c.pri == p.pri && (c.pri == FP_MANUAL || c.f.dist < p.f.dist));
+    if (!better) return;
+  }
+  pendingFlight.on = true;
+  pendingFlight.c = c;
+  pendingFlight.at = now;
+}
+
+static void flightTick(uint32_t now) {
+  for (auto& s : seenRing) if (s.used && now - s.at >= (uint32_t)cfg.flightDedupeSec * 1000UL) s.used = false;
+  if (cooling && now - cooldownAt >= (uint32_t)cfg.flightCooldownSec * 1000UL) cooling = false;
+
+  std::vector<FlightCand> cands;
+  {
+    Lock l;
+    if (D.candsNew) { cands.swap(D.cands); D.candsNew = false; }
+  }
+  bool quiet = flightsSuppressed();
+  if (!quiet && !hasActiveFlight()) {
+    for (auto& c : cands) {
+      if (recentlySeen(c.f) || (cooling && c.pri < FP_WATCH)) continue;
+      if (screenBusy(c.pri)) offerPending(c, now);
+      else startFlightCard(c.f);
+      break;
+    }
+  }
+
+  if (!pendingFlight.on) return;
+  const FlightCand& p = pendingFlight.c;
+  if (now - pendingFlight.at >= PENDING_FLIGHT_TTL_S * 1000UL) {
+    // scaduto: non deve rientrare in coda al prossimo fetch
+    if (p.pri != FP_MANUAL) markSeen(p.f, now);
+    pendingFlight.on = false;
+  } else if (p.pri != FP_MANUAL && (quiet || recentlySeen(p.f))) {
+    pendingFlight.on = false;
+  } else if (!quiet && !hasActiveFlight() && !screenBusy(p.pri) && !(cooling && p.pri < FP_WATCH)) {
+    pendingFlight.on = false;
+    startFlightCard(p.f);
+  }
+}
+
+static bool findFlight(const char* hex, Flight& out) {
+  Lock l;
+  for (auto& x : D.flights) if (hex[0] && !strcmp(x.hex, hex)) { out = x; return true; }
+  return false;
 }
 
 // Dati freschi finché l'aereo è nel raggio; se esce restano gli ultimi noti fino a fine scheda.
@@ -62,7 +150,7 @@ bool activeFlightSnapshot(Flight& out) {
   {
     Lock l;
     for (auto& x : D.flights) {
-      if (strcmp(x.hex, cardFlight.hex)) continue;
+      if (!sameFlight(cardFlight.hex, cardFlight.cs, x)) continue;
       Flight prev = cardFlight;
       cardFlight = x;
       if (!x.from[0] && !strcmp(prev.cs, x.cs)) {  // la rotta può mancare per un ciclo di fetch
@@ -154,8 +242,12 @@ void handleCmd(JsonObjectConst c) {
     }
   }
   else if (cmd == "restore") { onFlightDismissed(); ui.msgOn = false; ui.interruptView = ""; ui.focusHex[0] = 0; }
+  else if (cmd == "focus" && ui.game.length()) {  // partita in corso: il volo scelto aspetta in coda
+    FlightCand fc;
+    fc.pri = FP_MANUAL;
+    if (findFlight(c["hex"] | "", fc.f)) offerPending(fc, now);
+  }
   else if (cmd == "focus") { strlcpy(ui.focusHex, c["hex"] | "", sizeof(ui.focusHex)); ui.focusUntil = 0; setView("radar", true); }
-  else if (cmd == "alertfocus") startFlightCard(c["hex"] | "");
   else if (cmd == "alert") wsPushAlert(c["title"] | "", c["body"] | "");
   else if (cmd == "watch") {
     String cs = upper(c["cs"] | "");
@@ -473,6 +565,7 @@ void loop() {
   if (now - tLed > 500) { tLed = now; updateLed(); }
   autoCycle(now);
   updateBrightness(now);
+  flightTick(now);
   spotifyWanted = ui.view == "spotify";
 
   if (now - tFrame >= 25) {  // ~40 fps

@@ -108,7 +108,7 @@ const Flight* pickFlight(const std::vector<Flight>& fl) {
   const String& p = cfg.priority;
   if (p == "lowest") {
     const Flight* best = nullptr;
-    for (auto& f : fl) if (!f.ground && (!best || f.alt < best->alt)) best = &f;
+    for (auto& f : fl) if (!f.ground && f.altOk && (!best || f.alt < best->alt)) best = &f;
     return best ? best : &fl[0];
   }
   if (p == "cycle") return &fl[(millis() / 6000) % fl.size()];
@@ -169,7 +169,9 @@ static void vRadar(uint32_t now) {
 
   // riga 2: aereo con i colori della compagnia + rotta
   drawLogo(0, RADAR_Y2, f->op);
-  if (f->from[0] && f->to[0]) {
+  if (!f->from[0] != !f->to[0]) {
+    txtB(16, RADAR_Y2, f->from[0] ? f->from : f->to, C_CYAN);  // un solo capo noto: niente freccia
+  } else if (f->from[0]) {
     String from = f->from, to = f->to;
     if (wB(from) + 6 + wB(to) - 1 <= 64 - 16) {
       txtB(16, RADAR_Y2, from, C_CYAN);
@@ -186,12 +188,13 @@ static void vRadar(uint32_t now) {
   // riga 3: quota (piedi arrotondati sotto 10.000, poi livello di volo), velocità, distanza
   String alt;
   if (f->ground) alt = "GND";
-  else if (f->alt < 9950) alt = String(max(0, (f->alt + 50) / 100 * 100)) + "FT";
+  else if (!f->altOk || f->alt < 50) alt = "";  // quota ignota: niente "0FT"
+  else if (f->alt < 9950) alt = String((f->alt + 50) / 100 * 100) + "FT";
   else alt = "FL" + String((f->alt + 50) / 100);
-  String gs = String(f->gs) + "KT";
+  String gs = f->gsOk ? String(f->gs) + "KT" : String("");
   String dist = f->dist < 1 ? String("<1KM") : String((int)roundf(f->dist)) + "KM";
   uint16_t altCol = altColor(f->alt, f->ground);
-  int wa = wS(alt) - 1, wg = wS(gs) - 1, wd = wS(dist) - 1;
+  int wa = max(0, wS(alt) - 1), wg = max(0, wS(gs) - 1), wd = wS(dist) - 1;
   if (wa + wg + wd + 6 <= 64) {
     txtS(0, RADAR_Y3, alt, altCol);
     txtS(wa + (64 - wa - wg - wd) / 2, RADAR_Y3, gs, SOFT);

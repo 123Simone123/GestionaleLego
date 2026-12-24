@@ -72,6 +72,26 @@ static int getJson(const String& url, JsonDocument& doc, JsonDocument* filter = 
   return code;
 }
 
+// Attesa crescente dopo 429, 5xx, timeout o JSON rotto: 16 s, 32 s, ... fino a 8 minuti
+struct Backoff {
+  uint32_t wait = 0, at = 0;
+  bool blocked() const { return wait && millis() - at < wait; }
+  void ok() { wait = 0; }
+  void fail() { wait = wait ? min<uint32_t>(wait * 2, 480000) : 16000; at = millis(); }
+};
+static Backoff boPlanes, boHexdb;
+static bool transientErr(int code) { return code < 0 || code == 429 || code >= 500; }
+
+// Testo dal payload: via spazi, segnaposto ("null", "@@@@", "00000000") e caratteri non stampabili
+static void cleanStr(JsonVariantConst v, char* out, size_t n) {
+  String s = v | "", t;
+  for (int i = 0; i < (int)s.length(); i++) if (s[i] > 32 && s[i] < 127) t += s[i];
+  bool useful = false;
+  for (int i = 0; i < (int)t.length(); i++) if (isalnum(t[i]) && t[i] != '0') useful = true;
+  for (const char* bad : {"null", "undefined", "nan", "none", "n/a", "unknown"}) if (t.equalsIgnoreCase(bad)) useful = false;
+  strlcpy(out, useful ? t.c_str() : "", n);
+}
+
 static int postForm(const String& url, const String& body, String& resp, const char* auth = nullptr) {
   WiFiClientSecure cli;
   cli.setInsecure();
@@ -110,8 +130,11 @@ static ApInfo airport(const String& icao) {
   if (a) { r.iata = a->iata; r.lat = a->lat; r.lon = a->lon; r.ok = true; return r; }
   auto it = apCache.find(icao);
   if (it != apCache.end()) return it->second;
+  if (boHexdb.blocked()) { r.iata = icao; return r; }
   JsonDocument doc(&spiAlloc);
   int code = getJson("https://hexdb.io/api/v1/airport/icao/" + icao, doc);
+  if (transientErr(code)) { boHexdb.fail(); r.iata = icao; return r; }  // errore passeggero: non va in cache
+  boHexdb.ok();
   if (code == 200) {
     r.iata = doc["iata"] | "";
     r.lat = doc["latitude"] | 0.0f;
@@ -132,9 +155,11 @@ static RouteInfo route(const String& cs, bool allowFetch) {
   auto it = routeCache.find(cs);
   if (it != routeCache.end()) return it->second;
   RouteInfo r;
-  if (!allowFetch) return r;
+  if (!allowFetch || boHexdb.blocked()) return r;
   JsonDocument doc(&spiAlloc);
   int code = getJson("https://hexdb.io/api/v1/route/icao/" + cs, doc);
+  if (transientErr(code)) { boHexdb.fail(); return r; }  // errore passeggero: non va in cache
+  boHexdb.ok();
   if (code == 200) {
     String rt = doc["route"] | "";
     int dash = rt.indexOf('-');
@@ -147,17 +172,19 @@ static RouteInfo route(const String& cs, bool allowFetch) {
 }
 
 static void fillFlight(Flight& f, JsonObjectConst a, const Config& c) {
-  String cs = a["flight"] | "";
-  cs.trim();
-  strlcpy(f.cs, cs.c_str(), sizeof(f.cs));
-  strlcpy(f.hex, a["hex"] | "", sizeof(f.hex));
-  strlcpy(f.type, a["t"] | "", sizeof(f.type));
-  strlcpy(f.reg, a["r"] | "", sizeof(f.reg));
-  strlcpy(f.sq, a["squawk"] | "", sizeof(f.sq));
-  if (a["alt_baro"].is<const char*>()) { f.ground = true; f.alt = 0; }
-  else f.alt = a["alt_baro"] | (a["alt_geom"] | 0);
+  cleanStr(a["flight"], f.cs, sizeof(f.cs));
+  String cs = f.cs;
+  cleanStr(a["hex"], f.hex, sizeof(f.hex));
+  cleanStr(a["t"], f.type, sizeof(f.type));
+  cleanStr(a["r"], f.reg, sizeof(f.reg));
+  cleanStr(a["squawk"], f.sq, sizeof(f.sq));
+  JsonVariantConst alt = a["alt_baro"].is<float>() ? a["alt_baro"] : a["alt_geom"];
+  f.ground = !strcmp(a["alt_baro"] | "", "ground");
+  f.altOk = !f.ground && alt.is<float>() && alt.as<float>() > -1500 && alt.as<float>() < 65000;
+  f.alt = f.altOk ? (int)alt.as<float>() : 0;
+  f.gsOk = a["gs"].is<float>() && a["gs"].as<float>() >= (f.ground ? 0 : 1) && a["gs"].as<float>() < 1500;
   f.vr = a["baro_rate"] | (a["geom_rate"] | 0);
-  f.gs = (int)(a["gs"] | 0.0f);
+  f.gs = f.gsOk ? (int)a["gs"].as<float>() : 0;
   f.track = (int)(a["track"] | 0.0f);
   f.lat = a["lat"] | 0.0f;
   f.lon = a["lon"] | 0.0f;
@@ -196,18 +223,22 @@ static bool statsSeen(uint32_t h) {
 static std::vector<String> alerted;
 
 static void fetchFlights(const Config& c) {
+  if (boPlanes.blocked()) return;
   int nm = max(1, (int)ceilf(c.radiusKm / 1.852f));
   String url = "https://api.airplanes.live/v2/point/" + String(c.lat, 4) + "/" + String(c.lon, 4) + "/" + String(nm);
   JsonDocument doc(&spiAlloc);
   int code = getJson(url, doc, &acFilter());
-  if (code != 200) { setErr("airplanes.live", code); Lock l; D.netOk = false; return; }
+  if (code == 200 && !doc.as<JsonObjectConst>().size()) code = -2;  // risposta valida ma senza elenco voli
+  if (code != 200) { boPlanes.fail(); setErr("airplanes.live", code); Lock l; D.netOk = false; return; }
+  boPlanes.ok();
   std::vector<Flight> out;
   for (JsonObjectConst a : doc["ac"].as<JsonArrayConst>()) {
-    if (a["lat"].isNull()) continue;
+    if (!a["lat"].is<float>() || !a["lon"].is<float>()) continue;
     Flight f;
     fillFlight(f, a, c);
+    if (!f.hex[0] && !f.cs[0]) continue;  // non identificabile
     if (f.dist > c.radiusKm) continue;
-    if (!f.ground && (f.alt < c.altMin || f.alt > c.altMax)) continue;
+    if (!f.ground && f.altOk && (f.alt < c.altMin || f.alt > c.altMax)) continue;
     out.push_back(f);
   }
   std::sort(out.begin(), out.end(), [](const Flight& a, const Flight& b) { return a.dist < b.dist; });
@@ -229,6 +260,7 @@ static void fetchFlights(const Config& c) {
   struct tm tmv;
   bool haveTime = getLocalTime(&tmv, 0);
   std::vector<std::pair<String, String>> alerts;
+  std::vector<FlightCand> cands;
   {
     Lock l;
     Stats& s = D.stats;
@@ -249,24 +281,29 @@ static void fetchFlights(const Config& c) {
       }
       if (!f.ground && f.alt > 0 && f.alt < s.lowAlt) { s.lowAlt = f.alt; strlcpy(s.lowCs, f.disp, sizeof(s.lowCs)); }
       if (f.dist < s.closeKm) { s.closeKm = f.dist; strlcpy(s.closeCs, f.disp, sizeof(s.closeCs)); }
-      // alert una sola volta al giorno per aereo
-      String key = String(f.hex);
-      if (std::find(alerted.begin(), alerted.end(), key) != alerted.end()) continue;
       String why;
+      uint8_t pri = FP_ALERT;
       if (c.alertEmergency && (!strcmp(f.sq, "7700") || !strcmp(f.sq, "7600") || !strcmp(f.sq, "7500")))
-        why = String("EMERGENZA SQUAWK ") + f.sq;
+        { why = String("EMERGENZA SQUAWK ") + f.sq; pri = FP_EMERGENCY; }
       else if (c.alertFav && (listHas(c.favFlights, f.disp) || listHas(c.favFlights, f.cs)))
         why = "Volo preferito";
       else if (c.alertRare && listHas(c.rareTypes, f.type))
         why = String("Aereo speciale ") + f.type;
-      if (why.length()) {
+      if (D.watch.on && (!strcmp(D.watch.cs, f.cs) || !strcmp(D.watch.cs, f.disp))) pri = FP_WATCH;
+      // scheda sul display: la frequenza la regolano cooldown e deduplica nel loop
+      if (pri == FP_WATCH || pri == FP_EMERGENCY || (why.length() && !f.ground)) { FlightCand fc; fc.f = f; fc.pri = pri; cands.push_back(fc); }
+      // notifica una sola volta al giorno per aereo
+      String key = f.hex[0] ? f.hex : f.cs;
+      if (why.length() && std::find(alerted.begin(), alerted.end(), key) == alerted.end()) {
         alerted.push_back(key);
         String body = String(f.disp) + " " + f.type + " " + (f.from[0] ? String(f.from) + ">" + f.to + " " : "") +
-                      String(f.alt) + "ft " + String(f.dist, 1) + "km";
+                      (f.altOk ? String(f.alt) + "ft " : String("")) + String(f.dist, 1) + "km";
         alerts.push_back({why, body});
-        pushCmd(String("{\"cmd\":\"alertfocus\",\"hex\":\"") + f.hex + "\"}");
       }
     }
+    std::stable_sort(cands.begin(), cands.end(), [](const FlightCand& a, const FlightCand& b) { return a.pri > b.pri; });  // già per distanza
+    D.cands.swap(cands);
+    D.candsNew = true;
     D.flights.swap(out);
     D.flightsAt = millis();
     D.netOk = true;
@@ -282,9 +319,10 @@ static void fetchFlights(const Config& c) {
 }
 
 static void fetchWatch(const Config& c, const String& cs) {
+  if (boPlanes.blocked()) return;
   JsonDocument doc(&spiAlloc);
   int code = getJson("https://api.airplanes.live/v2/callsign/" + cs, doc, &acFilter());
-  if (code != 200) return;
+  if (code != 200) { if (transientErr(code)) boPlanes.fail(); return; }
   JsonArrayConst ac = doc["ac"].as<JsonArrayConst>();
   WatchState w;
   { Lock l; w = D.watch; }
@@ -638,7 +676,7 @@ static void fetchTask(void*) {
   uint32_t tFl = 0, tMetar = 0, tWx = 0, tSl = 0, tFids = 0, tFx = 0, tSp = 0, tWatch = 0;
   bool first = true;
   for (;;) {
-    if (WiFi.status() != WL_CONNECTED || ui.apMode) { delay(1000); continue; }
+    if (WiFi.status() != WL_CONNECTED || ui.apMode) { boPlanes.ok(); boHexdb.ok(); delay(1000); continue; }
     uint32_t now = millis();
     Config c;
     { Lock l; c = cfg; }
