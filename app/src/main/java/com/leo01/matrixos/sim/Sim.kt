@@ -224,16 +224,16 @@ class Sim {
         cv.hline(x, y + 3, 5, c); cv.px(x + 2, y + 1, c); cv.px(x + 3, y + 2, c); cv.px(x + 3, y + 4, c); cv.px(x + 2, y + 5, c)
     }
 
-    /** Schermata Spotify senza display: stesso impianto del pannello (26 + 2 + 36 px), con vinile e testo d'esempio. */
+    /** Schermata Spotify senza display: stesso impianto del pannello, con vinile da 24 px e testo d'esempio. */
     private fun vSpotify(now: Long) {
-        for (y in 0 until 26) for (x in 0 until 26) {
-            val dx = 2 * x - 25; val dy = 2 * y - 25; val d = dx * dx + dy * dy
-            if (d > 625) continue
-            cv.px(x, 3 + y, if (d <= 2) 0 else if (d < 81) rgb(24, 130, 70) else if (d in 170..224 || d in 362..440) rgb(74, 74, 92) else rgb(40, 40, 52))
+        for (y in 0 until 24) for (x in 0 until 24) {
+            val dx = 2 * x - 23; val dy = 2 * y - 23; val d = dx * dx + dy * dy
+            if (d > 529) continue
+            cv.px(x, 4 + y, if (d <= 2) 0 else if (d < 81) rgb(24, 130, 70) else if (d in 145..195 || d in 290..360) rgb(74, 74, 92) else rgb(40, 40, 52))
         }
         val title = rgb(205, 205, 215)
-        marqueeHold(28, 63, 4, "Spotify", title, true, now, 14)
-        marqueeHold(28, 63, 14, "PREVIEW", dim(title, 166), false, now, 10)
+        spLine(28, 62, 24, 4, "SPOTIFY", title, true, now)
+        spLine(28, 62, 25, 14, "PREVIEW", dim(title, 166), false, now)
         cv.fillRect(28, 27, 26, 2, rgb(34, 34, 42))
         cv.fillRect(28, 27, ((now % 180000) * 26 / 180000).toInt(), 2, rgb(24, 170, 80))
         for (i in 0 until 3) {
@@ -241,18 +241,50 @@ class Sim {
             cv.fillRect(56 + i * 3, 29 - h, 2, h, rgb(24, 170, 80))
         }
     }
-    /** Testo che non entra: fermo 2 s, scorre fino in fondo, fermo 2 s. */
-    private fun marqueeHold(x0: Int, x1: Int, y: Int, s: String, c: Int, big: Boolean, t: Long, speed: Int) {
-        val over = s.length * (if (big) 6 else 4) - 1 - (x1 - x0 + 1)
-        var off = 0
-        if (over > 0) {
-            val travel = over * 1000L / speed
-            val p = t % (travel + 4000)
-            off = if (p < 2000) 0 else if (p < 2000 + travel) ((p - 2000) * speed / 1000).toInt() else over
-        }
+    /**
+     * Riga di Spotify, come spLine() nel firmware: ferma se entra, ferma e più stretta se esce di 4 px o meno
+     * (o se basta accostare le lettere), altrimenti 2 s ferma, scorre a 16 px/s, 1,5 s in fondo, dissolvenza e da capo.
+     */
+    private fun spLine(x0: Int, x1: Int, xTight: Int, y: Int, s: String, c: Int, big: Boolean, t: Long) {
+        val adv = if (big) 6 else 4
+        fun put(x: Int, q: String, col: Int) = if (big) cv.txtB(x, y, q, col) else cv.txtS(x, y, q, col)
+        val over = s.length * adv - 1 - (x1 - x0 + 1)
+        if (over <= 0) { put(x0, s, c); return }
+        tight(s, big, x1 - xTight + 1, over)?.let { xs -> for (i in s.indices) if (s[i] != ' ') put(xTight + xs[i], s[i].toString(), c); return }
+        val hold = 2000; val end = 1500; val fade = 200; val speed = 16
+        val dist = over + 2
+        val travel = dist * 1000 / speed
+        val p = (t % (hold + travel + end + fade)).toInt()
+        val off = if (p < hold) 0 else if (p < hold + travel) (p - hold) * speed / 1000 else dist
+        val lum = if (p >= hold + travel + end) 255 - (p - hold - travel - end) * 255 / fade else if (p < fade && t >= hold) p * 255 / fade else 255
         cv.clip(x0, 0, x1, MH - 1)
-        if (big) cv.txtB(x0 - off, y, s, c) else cv.txtS(x0 - off, y, s, c)
+        if (lum > 0) put(x0 - off, s, dim(c, lum))
         cv.noClip()
+    }
+    /** Posizione di ogni lettera accostata alla vicina, o null se nemmeno così il testo entra in `room` pixel. */
+    private fun tight(s: String, big: Boolean, room: Int, over: Int): IntArray? {
+        val n = s.length
+        if (n > 16) return null
+        val gw = if (big) 5 else 3; val gh = if (big) 7 else 5
+        val ink = s.map { ch ->
+            val g = if (big) Fonts.big[ch] ?: Fonts.big[ch.uppercaseChar()] ?: Fonts.big['?']!! else Fonts.small[ch.uppercaseChar()] ?: Fonts.small['?']!!
+            IntArray(gw) { x -> (0 until gh).fold(0) { m, r -> if (g[r * gw + x] == '#') m or (1 shl r) else m } }
+        }
+        val lead = IntArray(n) { i -> maxOf(0, ink[i].indexOfFirst { it != 0 }) }
+        val w = IntArray(n) { i -> ink[i].indexOfLast { it != 0 }.let { if (it < 0) 0 else it - lead[i] + 1 } }
+        val gap = IntArray(n) { if (w[it] > 0 && it < n - 1) 1 else 0 }
+        var extra = (0 until n).sumOf { if (w[it] > 0) w[it] + gap[it] else 2 } - room
+        if (extra > 0 && over > 4) return null
+        while (extra > 0) {
+            // si toglie lo spazio tra le due lettere che si toccano meno
+            val best = (0 until n - 1).filter { gap[it] > 0 && w[it + 1] > 0 }.minByOrNull {
+                val r = ink[it + 1][lead[it + 1]]
+                Integer.bitCount(ink[it][lead[it] + w[it] - 1] and (r or (r shl 1) or (r shr 1)))
+            } ?: return null
+            gap[best] = 0; extra--
+        }
+        var x = 0
+        return IntArray(n) { i -> (x - lead[i]).also { x += if (w[i] > 0) w[i] + gap[i] else 2 } }
     }
 
     private fun brgDeg(c: String) = when (c) { "N" -> 0; "NE" -> 45; "E" -> 90; "SE" -> 135; "S" -> 180; "SW" -> 225; "W" -> 270; "NW" -> 315; else -> 0 }
@@ -468,7 +500,7 @@ class Sim {
         }
     }
     private fun gameKey(k: String) {
-        if (over && (k == "a" || k == "up")) { gameStart(game); return }
+        if (k == "restart" || (over && (k == "a" || k == "up"))) { if (game.isNotBlank()) gameStart(game); return }
         if (game == "snake") when {
             k == "up" && sdy == 0 -> { ndx = 0; ndy = -1 }
             k == "down" && sdy == 0 -> { ndx = 0; ndy = 1 }
@@ -520,10 +552,14 @@ class Sim {
             cv.hline(10, y + 1, 6, Col.WHITE); cv.px(10, y, Col.RED); cv.vline(13, y, 3, dim(Col.WHITE, 160)); cv.px(15, y + 1, Col.CYAN)
         }
         val s = "$score"
+        if (game == "flappy") cv.fillRect(MW - s.length * 6 - 1, 0, s.length * 6 + 1, 8, 0x0B0507)  // fondo scuro sopra i tubi
         cv.txtB(MW - s.length * 6, 0, s, Col.WHITE)
         if (over) {
-            cv.fillRect(8, 9, 48, 14, rgb(30, 0, 0)); cv.drawRect(8, 9, 48, 14, Col.RED)
-            cv.txtB(11, 12, "GAME OVER", Col.AMBER)
+            // riquadro su misura, opaco e per ultimo: 4 px tra le parole, 3 px puliti tra lettere e bordo (come il firmware)
+            val word = 4 * 6 - 1; val textW = word + 4 + word; val boxW = textW + 8; val boxH = 7 + 6
+            val bx = (MW - boxW) / 2; val top = (MH - boxH) / 2; val tx = bx + (boxW - textW) / 2
+            cv.fillRect(bx + 1, top + 1, boxW - 2, boxH - 2, 0x0B0507); cv.drawRect(bx, top, boxW, boxH, 0xFF2828)
+            cv.txtB(tx, top + 3, "GAME", 0xFFA818); cv.txtB(tx + word + 4, top + 3, "OVER", 0xFFA818)
         }
     }
 

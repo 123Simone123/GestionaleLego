@@ -10,6 +10,9 @@ object Fw {
     const val PLACE = "SUNDBYBERG"
     const val BRI = 100
     const val FX = "fire"
+
+    /** Nome attuale di una scena: le tre sostituite nella release 12 possono arrivare ancora col nome vecchio. */
+    fun fxName(n: String) = when (n) { "matrix" -> "snow"; "starfield" -> "fireflies"; "nebula" -> "clouds"; else -> n }
     const val VIEWS = "radar,map,metar,clock,sl,spotify"
     const val AIRLINES = "SAS,NOZ,FIN"
     const val RARE = "A359,A35K,B77W,B772,B77L,B789,B788,B78X,A388,B748,B744,A346,A343,A333,A332,A339,B763,A124,C17,AN22"

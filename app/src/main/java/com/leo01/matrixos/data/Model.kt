@@ -123,7 +123,7 @@ data class BoardState(
                 pinned = o.optBoolean("pinned"), power = o.optBoolean("power", true), off = o.optBoolean("off"),
                 night = o.optBoolean("night"), nightForced = o.optBoolean("nightForced"), bri = o.optInt("bri", Fw.BRI),
                 lux = o.optDouble("lux", -1.0), ip = o.optString("ip"), rssi = o.optInt("wifiRssi", o.optInt("rssi")), net = o.optBoolean("net"),
-                err = o.optString("err"), fx = o.optString("fx", Fw.FX), lavaPal = o.optInt("lavaPal"),
+                err = o.optString("err"), fx = Fw.fxName(o.optString("fx", Fw.FX)), lavaPal = o.optInt("lavaPal"),
                 place = o.optString("place"), radius = o.optInt("radius", 25), focus = o.optString("focus"),
                 views = o.optString("views"), sched = o.optString("sched"),
                 flights = o.optJSONArray("flights").map {

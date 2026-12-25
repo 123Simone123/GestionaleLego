@@ -28,6 +28,7 @@ private fun turn(now: Long, period: Int) = (now % period) * (2 * PIF / period)
 /** Porting in Kotlin degli screensaver del firmware (fx.cpp + fx2.cpp) per l'anteprima senza display. */
 class Effects(private val cv: Canvas64) {
     var lavaPal = 0
+    private val scenes = Scenes(cv)
     private var lastT = 0L
     private fun frameDt(now: Long): Float {
         val dt = if (lastT != 0L) (now - lastT) / 1000f else 0.03f
@@ -53,17 +54,17 @@ class Effects(private val cv: Canvas64) {
 
     fun render(name: String, now: Long) {
         when (name) {
-            "cats" -> cats(now)
-            "escalator" -> escalator(now)
+            "cats" -> scenes.cats(now)
+            "escalator" -> scenes.escalator(now)
+            "snow", "matrix" -> scenes.snow(now)              // il secondo nome è quello della scena sostituita
+            "fireflies", "starfield" -> scenes.fireflies(now)
+            "clouds", "nebula" -> scenes.clouds(now)
             "koi" -> koi(now)
             "jelly" -> jelly(now)
-            "matrix" -> matrix(now)
             "aurora" -> aurora(now)
             "lava" -> lava(now)
             "ripples" -> ripples(now)
-            "nebula" -> nebula(now)
             "plasma" -> plasma(now)
-            "starfield" -> starfield(now)
             else -> fire()
         }
     }
@@ -73,13 +74,7 @@ class Effects(private val cv: Canvas64) {
         val x = xi.coerceIn(0, MW - 1)
         val y = yi.coerceIn(0, MH - 1)
         when (name) {
-            "cats" -> {
-                if (!laserOn || laserUntil <= now) trailN = 0
-                for (k in 3 downTo 1) { trailX[k] = trailX[k - 1]; trailY[k] = trailY[k - 1] }
-                trailX[0] = x; trailY[0] = y
-                if (trailN < 4) trailN++
-                laserX = x; laserY = y; laserUntil = now + 2500; laserOn = true
-            }
+            "cats" -> scenes.catsTap(x, y, now)
             "koi" -> {
                 val slot = rings.minByOrNull { it.t }!!
                 if (slot.t == 0L || now - slot.t > 150) { slot.x = x; slot.y = y; slot.t = now }
@@ -89,7 +84,9 @@ class Effects(private val cv: Canvas64) {
                     f.x = x.toFloat(); f.y = y.toFloat(); f.t = now; f.on = true
                 }
             }
-            "nebula" -> if (now - novaT > 500) { novaX = x; novaY = y; novaT = now }
+            "snow", "matrix" -> scenes.snowTap(x, y, now)
+            "fireflies", "starfield" -> scenes.firefliesTap(x, y, now)
+            "clouds", "nebula" -> scenes.cloudsTap(x, y, now)
             "jelly" -> jel.minByOrNull { abs(it.x - x) + abs(it.y - y) }?.let { it.ph = 0f }
             "ripples" -> dropAt(x.coerceIn(1, MW - 2), y.coerceIn(1, MH - 2), 1200)
             "lava" -> if (balls.isNotEmpty()) balls[rnd(balls.size)].x = x.toFloat()
@@ -112,25 +109,6 @@ class Effects(private val cv: Canvas64) {
             heat[(y - 1) * MW + dx] = if (v < 0) 0 else v
         }
         for (y in 0 until MH) for (x in 0 until MW) cv.px(x, y, firePal[heat[y * MW + x]])
-    }
-
-    // ----------------------------------------------------------- matrix
-    private class Drop(var y: Float, var v: Float, var len: Int)
-    private val drops = Array(MW) { Drop(-rnd(40).toFloat(), 8f + rnd(18), 4 + rnd(10)) }
-    private fun matrix(now: Long) {
-        val dt = frameDt(now)
-        for (x in 0 until MW) {
-            val d = drops[x]
-            d.y += d.v * dt
-            if (d.y - d.len > MH) { d.y = -rnd(20).toFloat(); d.v = 8f + rnd(18); d.len = 4 + rnd(10) }
-            val hy = d.y.toInt()
-            for (k in 0 until d.len) {
-                val y = hy - k
-                if (y < 0 || y >= MH) continue
-                val v = 255 - k * 230 / d.len
-                cv.px(x, y, if (k == 0) rgb(190, 255, 190) else rgb(0, v, v / 6))
-            }
-        }
     }
 
     // ----------------------------------------------------------- aurora
@@ -230,80 +208,6 @@ class Effects(private val cv: Canvas64) {
         }
     }
 
-    // ----------------------------------------------------------- nebula
-    // nubi da rumore a più scale e stelle sparse su tre piani (stessa sequenza casuale del firmware)
-    private var novaX = 0
-    private var novaY = 0
-    private var novaT = 0L
-    private class NebStar(var x: Int = 0, var y: Int = 0, var beat: Int = 1, var shift: Int = 0)
-    private val nebStars = Array(34) { NebStar() }
-    private val nebLat = IntArray(32 * 32)
-    private val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
-    init {
-        var s = 0x9E3779B9.toInt()
-        fun next(): Int { s = s xor (s shl 13); s = s xor (s ushr 17); s = s xor (s shl 5); return s ushr 8 }
-        for (i in nebLat.indices) nebLat[i] = next() and 255
-        for (i in 0 until 34) {
-            var best = -1
-            for (tries in 0 until 12) {
-                val x = next() % MW; val y = next() % MH
-                var near = 9999
-                for (k in 0 until i) { val dx = x - nebStars[k].x; val dy = y - nebStars[k].y; near = min(near, dx * dx + dy * dy) }
-                if (near > best) { best = near; nebStars[i].x = x; nebStars[i].y = y }
-                if (near > 30 && tries > 2) break
-            }
-            nebStars[i].beat = 2600 + next() % 5200; nebStars[i].shift = next() and 255
-        }
-    }
-    private fun nebNoise(x: Float, y: Float): Float {
-        val ix = floor(x).toInt(); val iy = floor(y).toInt()
-        var fx = x - ix; var fy = y - iy
-        fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy)
-        val r0 = (iy and 31) * 32; val r1 = ((iy + 1) and 31) * 32
-        val c0 = ix and 31; val c1 = (ix + 1) and 31
-        val a = nebLat[r0 + c0] + (nebLat[r0 + c1] - nebLat[r0 + c0]) * fx
-        val b = nebLat[r1 + c0] + (nebLat[r1 + c1] - nebLat[r1 + c0]) * fx
-        return (a + (b - a) * fy) / 255
-    }
-    private fun nebula(now: Long) {
-        val d1 = (now % 640000) / 20000f; val d2 = (now % 1280000) / 40000f
-        val breathe = 0.05f * sinf(turn(now, 19000))
-        for (y in 0 until MH) for (x in 0 until MW) {
-            val far = nebNoise(x * 0.055f + d2, y * 0.075f + 7)
-            val gas = nebNoise(x * 0.085f + d1 + far * 1.3f, y * 0.11f + 19) * 0.65f + nebNoise(x * 0.21f - d1, y * 0.25f + 3) * 0.35f
-            val dust = nebNoise(x * 0.10f + 11 + d2, y * 0.13f - d2)
-            val m = ((gas - 0.34f + breathe) * 2.1f).coerceIn(0f, 1f)
-            val c = ((dust - 0.48f) * 2f).coerceIn(0f, 1f) * (1 - m * 0.6f)
-            val r = 20 + 46 * far + 104 * m * m + 14 * c
-            val g = 16 + 14 * far + 30 * m * m + 78 * c
-            val b = 48 + 74 * far + 44 * m + 62 * c
-            val q = (bayer[(y and 3) * 4 + (x and 3)] - 7.5f) * 0.5f
-            cv.px(x, y, rgb((r + q).coerceIn(0f, 200f).toInt(), (g + q * 0.5f).coerceIn(0f, 190f).toInt(), (b + q).coerceIn(0f, 205f).toInt()))
-        }
-        nebStars.forEachIndexed { i, s ->
-            val z = if (i < 6) 2 else if (i < 16) 1 else 0
-            val v = 0.5f + 0.5f * sinf(turn(now, s.beat) + s.shift * 0.0245f)
-            blend(s.x, s.y, if (z == 2) rgb(226, 226, 236) else if (z == 1) rgb(196, 206, 236) else rgb(170, 170, 214),
-                if (z == 2) 0.65f + 0.35f * v else if (z == 1) 0.35f + 0.4f * v else 0.18f + 0.25f * v)
-            if (z == 2 && v > 0.55f) {
-                val h = (v - 0.55f) * 0.55f; val c = rgb(190, 200, 235)
-                blend(s.x - 1, s.y, c, h); blend(s.x + 1, s.y, c, h); blend(s.x, s.y - 1, c, h); blend(s.x, s.y + 1, c, h)
-            }
-        }
-        val ph = now % 13000
-        if (ph < 800) {
-            val p = ph / 800f
-            for (k in 0 until 6) blend((66 - p * 60).toInt() + k, (p * 16).toInt() - k / 3, rgb(224, 230, 245), (1 - k / 6f) * sinf(p * PIF) * 0.9f)
-        }
-        if (novaT != 0L && now - novaT < 1500) {
-            val p = (now - novaT) / 1500f
-            for (ring in 1..2) for (k in 0 until 40)
-                blend((novaX + p * 25 / ring * cosf(k * PIF / 20)).roundToInt(), (novaY + p * 25 / ring * sinf(k * PIF / 20)).roundToInt(),
-                    if (ring == 1) rgb(90, 200, 214) else rgb(224, 220, 236), (1 - p) * 0.8f)
-            softDot(novaX.toFloat(), novaY.toFloat(), 1.2f, rgb(236, 230, 240), 1 - p)
-        }
-    }
-
     // ----------------------------------------------------------- plasma
     // quattro onde (orizzontale 38 px, verticale 22, diagonale 27, radiale 17) su tavolozza ciclica
     private val plasmaPal = IntArray(256).also { pal ->
@@ -328,251 +232,6 @@ class Effects(private val cv: Canvas64) {
                 cv.px(x, y, plasmaPal[(s * 30 + cyc + 512).toInt() and 255])
             }
         }
-    }
-
-    // -------------------------------------------------------- starfield
-    // viaggio 3D: z scende, la prospettiva accelera, la scia unisce la posizione di adesso a quella di poco prima
-    private class Star(var x: Float = 0f, var y: Float = 0f, var z: Float = 1f)
-    private fun starSpawn(s: Star, z: Float) {
-        do { s.x = rnd(-1500, 1501) / 100f; s.y = rnd(-800, 801) / 100f } while (abs(s.x) < 0.5f && abs(s.y) < 0.5f)
-        s.z = z
-    }
-    private val stars = Array(56) { Star().also { s -> starSpawn(s, 0.35f + rnd(1, 866) / 100f) } }
-    private fun starPixel(x: Int, y: Int, r: Int, g: Int, b: Int) {
-        if (x < 0 || y < 0 || x >= MW || y >= MH) return
-        val p = cv.buf[y * MW + x]
-        cv.px(x, y, rgb(max(r, rr(p)), max(g, gg(p)), max(b, bb(p))))
-    }
-    private fun starfield(now: Long) {
-        val dt = frameDt(now)
-        cv.fill(rgb(1, 2, 10))
-        for (s in stars) {
-            s.z -= dt * 1.15f
-            if (!(s.z > 0.35f)) starSpawn(s, 9f)
-            val x1 = 31.5f + s.x / s.z * 13f; val y1 = 15.5f + s.y / s.z * 13f
-            val zp = s.z + 0.55f
-            val x0 = 31.5f + s.x / zp * 13f; val y0 = 15.5f + s.y / zp * 13f
-            if (x0 < -1 || x0 > MW || y0 < -1 || y0 > MH) { starSpawn(s, 9f); continue }
-            val near = (1 - (s.z - 0.35f) / 8.65f).coerceIn(0f, 1f)
-            val lum = (0.14f + 0.86f * near * sqrt(near)) * min(1f, (9f - s.z) * 0.8f)
-            val len = max(abs(x1 - x0), abs(y1 - y0))
-            val n = ceil(len).toInt().coerceIn(1, 12)
-            for (i in 0..n) {
-                if (len < 1 && i < n) continue
-                val k = i.toFloat() / n
-                val v = lum * k * k
-                starPixel((x0 + (x1 - x0) * k).roundToInt(), (y0 + (y1 - y0) * k).roundToInt(), (v * (150 + 62 * k)).toInt(), (v * (180 + 36 * k)).toInt(), (v * 236).toInt())
-            }
-        }
-    }
-
-    // ============================================================ GATTI
-    // tigrato e bianco e nero accucciati sul davanzale; da soli respirano, sbattono gli occhi e guardano il cielo
-    private fun heart3(x: Int, y: Int, c: Int) {
-        cv.px(x, y, c); cv.px(x + 2, y, c); cv.hline(x, y + 1, 3, c); cv.px(x + 1, y + 2, c)
-    }
-    private var laserX = 32
-    private var laserY = 6
-    private var laserUntil = 0L
-    private var laserOn = false
-    private val trailX = IntArray(4)
-    private val trailY = IntArray(4)
-    private var trailN = 0
-    private fun sgn(v: Int) = if (v > 0) 1 else if (v < 0) -1 else 0
-
-    private val catTabby = arrayOf(
-        "....B.........B....",
-        "....BB.......BB....",
-        "...BPBB.....BBPB...",
-        "...BPPBBSBSBBPPB...",
-        "...BBBBBSBSBBBBB...",
-        "..LBBBBBBSBBBBBBL..",
-        "..BBBEEBBBBBEEBBB..",
-        "..SBBEEBBLBBEEBBS..",
-        "..BBBBBWWNWWBBBBB..",
-        "..SSBBWWWSWWWBBSS..",
-        "...BBBWWWWWWWBBB...",
-        "...BBBBWWWWWBBBB...",
-        "..BBSBBLWWWLBBSBB..",
-        ".BBSBBBWWWWWBBBSBB.",
-        ".BSBBBBWWWWWBBBBSB.",
-        "BBSBBLLWWWWWLLBBSBB",
-        "BBBBWWWWLSLWWWWBBBB",
-        ".BBBWWWWWSWWWWWBBB.",
-    )
-    private val catTux = arrayOf(
-        "...................",
-        "....B.........B....",
-        "...BBB.......BBB...",
-        "...BPBB.....BBPB...",
-        "...BBBBBBBBBBBBB...",
-        "..LBBBBBBBBBBBBBL..",
-        "..BBBEEBBWBBEEBBB..",
-        "..BBBEEBBWBBEEBBB..",
-        "..BBBBBWWNWWBBBBB..",
-        "..LBBBWWWSWWWBBBL..",
-        "...BBBBWWWWWBBBB...",
-        "...LBBBBWWWBBBBL...",
-        "..LBBBBWWWWWBBBBL..",
-        ".LBBBBBWWWWWBBBBBL.",
-        ".BBBBBBWWWWWBBBBBB.",
-        "LBBBBBBBWWWBBBBBBBL",
-        "LBBBWWWWLBLWWWWBBBL",
-        ".BBBWWWWWBWWWWWBBB.",
-    )
-    private class CatPal(val b: Int, val l: Int, val s: Int, val w: Int, val p: Int, val n: Int, val iris: Int)
-    private val tabbyPal = CatPal(0x9A6236, 0xBF8A56, 0x5E3A20, 0xD8D0C4, 0xC47C78, 0xC86E6A, 0x9ED84A)
-    private val tuxPal = CatPal(0x3A405C, 0x626C94, 0x242838, 0xD0D2D8, 0x8A5C6C, 0xC07880, 0xE0B83C)
-    private val catStars = intArrayOf(4, 4, 9, 10, 5, 17, 15, 2, 22, 5, 27, 2, 29, 12, 33, 6, 38, 3, 45, 5, 51, 2, 61, 14, 59, 20, 34, 17, 3, 22, 12, 6)
-    private val sill = intArrayOf(0xDCC8A0, 0xCDB68A, 0xC6AE82, 0xBCA478, 0x9A8258, 0x5E4C34)
-
-    private fun catRand(v: Long): Int {
-        var n = v.toInt()
-        n = (n xor 61) xor (n ushr 16); n *= 9; n = n xor (n ushr 4); n *= 0x27d4eb2d
-        return (n xor (n ushr 15)) and 255
-    }
-    private fun blinkLid(now: Long, every: Int, shift: Int): Float {
-        val t = ((now + shift) % every).toInt()
-        return if (t < 90) t / 90f else if (t < 170) 1f else if (t < 260) 1 - (t - 170) / 90f else 0f
-    }
-    private fun drawCat(art: Array<String>, p: CatPal, x0: Int, y0: Int, gx: Int, gy: Int, lid: Float, breath: Float) {
-        for (y in art.indices) for (x in art[y].indices) {
-            val c = when (art[y][x]) { '.' -> continue; 'L' -> p.l; 'S' -> p.s; 'W' -> p.w; 'P' -> p.p; 'N' -> p.n; else -> p.b }
-            cv.px(x0 + x, y0 + y, dim(c, 255 - max(0, y - 10) * 6))
-        }
-        for (y in 12 until 15) {
-            val e = art[y].indexOfFirst { it != '.' }
-            blend(x0 + e - 1, y0 + y, p.b, breath); blend(x0 + 19 - e, y0 + y, p.b, breath)
-        }
-        for (ex in intArrayOf(5, 12)) {
-            val px = if (gx > 0) 1 else if (gx < 0) 0 else if (ex == 5) 1 else 0
-            for (y in 0..1) for (x in 0..1) {
-                val pupil = x == px && (gy == 0 || y == (if (gy > 0) 1 else 0))
-                val closed = lid > (if (y == 1) 0.75f else 0.25f)
-                cv.px(x0 + ex + x, y0 + 6 + y, if (closed) (if (y == 1) p.s else p.b) else if (pupil) rgb(14, 16, 22) else p.iris)
-            }
-        }
-    }
-    private fun cats(now: Long) {
-        val t = (now % 100_000_000L) / 1000f
-        for (y in 0 until 26) cv.hline(0, y, MW, mix(0x080C1C, 0x1C2446, y / 25f))
-        for (i in 0 until 16) {
-            val v = 0.5f + 0.5f * sinf(t * (0.9f + (i % 5) * 0.22f) + i * 2.3f)
-            blend(catStars[i * 2], catStars[i * 2 + 1], if (i % 4 == 1) 0xFFE2B0 else 0xC8D6FF, 0.2f + 0.7f * v * v)
-        }
-        for (y in 2 until 9) for (x in 55 until 62) {
-            val dx = x - 58; val dy = y - 5; val ex = x - 60; val ey = y - 4
-            if (dx * dx + dy * dy <= 10 && ex * ex + ey * ey > 8) cv.px(x, y, 0xE8D9A0)
-        }
-        // stella cadente
-        val n = now / 9000
-        val st = (now % 9000).toInt() - (1500 + catRand(n) * 20)
-        val dirL = catRand(n + 77) and 1 == 1
-        val sp = (st / 900f).coerceIn(0f, 1f)
-        val hx = 12 + catRand(n + 31) * 40 / 255f + (if (dirL) -1 else 1) * sp * 24
-        val hy = 1 + sp * 9
-        if (st in 0 until 900) for (k in 0 until 7)
-            blend((hx - (if (dirL) -k else k)).roundToInt(), (hy - k * 0.375f).roundToInt(), 0xE6ECFF, (1 - k / 7f) * sinf(sp * PIF))
-        // telaio, davanzale, ombre
-        cv.hline(0, 0, MW, 0x3A2E28); cv.vline(0, 0, 26, 0x3A2E28); cv.vline(MW - 1, 0, 26, 0x3A2E28); cv.vline(31, 0, 26, 0x2C2524)
-        for (y in 0 until 6) cv.hline(0, 26 + y, MW, sill[y])
-        for (c in intArrayOf(17, 46)) for (x in -11..11) {
-            val a = 1 - x * x / 132f
-            blend(c + x, 26, 0x3A2E22, a * 0.75f); blend(c + x, 27, 0x3A2E22, a * 0.35f)
-        }
-        val left = laserUntil - now
-        if (left <= 0) laserOn = false
-        val a = if (laserOn) (left / 2500f).coerceIn(0f, 1f) else 0f
-        for (i in 0..1) {
-            val cx = if (i == 1) 46 else 17; val cy = 15
-            var tx = cx; var ty = cy
-            if (a > 0) { tx = laserX; ty = laserY }
-            else if (st in 0 until 1500) { tx = hx.toInt(); ty = hy.toInt() }
-            else {
-                val m = catRand((now + i * 1300) / 2800 * 2 + i)
-                if (m < 60) ty = 2 else if (m < 100) { tx = cx - 12; ty = 3 } else if (m < 140) { tx = cx + 12; ty = 3 }
-                else if (m < 165) tx = if (i == 1) 17 else 46
-            }
-            val gx = if (abs(tx - cx) <= 3) 0 else sgn(tx - cx)
-            val gy = if (abs(ty - cy) <= 3) 0 else sgn(ty - cy)
-            if (i == 0) drawCat(catTabby, tabbyPal, 8, 8, gx, gy, blinkLid(now, 4300, 0), (0.5f + 0.5f * sinf(t * 1.7f)) * 0.7f)
-            else drawCat(catTux, tuxPal, 37, 8, gx, gy, blinkLid(now, 5100, 1900), (0.5f + 0.5f * sinf(t * 1.45f + 2)) * 0.7f)
-        }
-        for (k in 0 until 6) {
-            val w = sinf(t * 1.3f - k * 0.35f) * k * 0.4f; val v = sinf(t * 1.1f + 1.5f - k * 0.35f) * k * 0.4f
-            cv.hline(27 + (min(k, 2) + w).roundToInt(), 25 + k, 2, if (k % 2 == 1) tabbyPal.s else tabbyPal.b)
-            cv.hline(56 + (min(k, 2) + v).roundToInt(), 25 + k, 2, if (k == 5) tuxPal.w else tuxPal.b)
-        }
-        // laser in trasparenza: sfumando ritorna il pixel di sotto
-        if (a > 0) {
-            val h = 0xC01E3A
-            for (k in 1 until trailN) blend(trailX[k], trailY[k], h, a * (0.75f - k * 0.18f))
-            blend(laserX - 1, laserY, h, a * 0.6f); blend(laserX + 1, laserY, h, a * 0.6f)
-            blend(laserX, laserY - 1, h, a * 0.6f); blend(laserX, laserY + 1, h, a * 0.6f)
-            blend(laserX, laserY, 0xFF4460, a)
-        }
-    }
-
-    // ===================================================== SCALA MOBILE
-    // la camera sale con la coppia; cielo > pilastri > balaustra e corrimano > gradini > coppia
-    private fun treadY(x: Int) = 30 - (x / 6) * 2
-    private val escStars = intArrayOf(5, 2, 17, 5, 41, 1, 58, 3, 11, 8, 62, 7, 20, 1, 47, 9)
-    private val duo = arrayOf(
-        "..HHH........",
-        ".HHHH...RRR..",
-        ".HHFF..RRRRR.",
-        ".HFFF..FFRRR.",
-        "..FFF..FFRRR.",
-        "..gF....FRRr.",
-        ".NNNN..CCRRr.",
-        "gNNNNNCCCCRr.",
-        "gNNNNNNNNnCr.",
-        "gNNNCCCCCnCg.",
-        "gNNNNnCCCCCg.",
-        "gNNNNnCCCCCg.",
-        ".NNNN.CCCCCg.",
-        ".TTTT..CCCc..",
-        ".TT.TT.JJ.JJ.",
-        ".TT.TT.QQ.QQ.",
-        ".TT.TT.......",
-        ".QQ.QQ.......",
-    )
-    private fun escalator(now: Long) {
-        val t = (now % 100_000_000L) / 1000f
-        for (y in 0 until MH) cv.hline(0, y, MW, if (y < 16) mix(0x0E1430, 0x5A3350, y / 16f) else mix(0x5A3350, 0xB86A3C, (y - 16) / 15f))
-        val so = (now / 700 % MW).toInt()
-        for (i in 0 until 8) blend((escStars[i * 2] - so + MW) % MW, escStars[i * 2 + 1], 0xFFE9C8, 0.35f + 0.35f * (0.5f + 0.5f * sinf(t * 1.2f + i)))
-        cv.fillCircle(11, 6, 3, 0xF2DDA4)
-        val slide = (now / 110 % 18).toInt()
-        var x0 = -slide
-        while (x0 < MW) {
-            val d = min(max(x0, 0) / 6 * 2, 20)
-            for (k in 0..1) if (x0 + k in 0 until MW) cv.vline(x0 + k, 9, max(0, 21 - d), if (k == 1) 0x2E2A44 else 0x3E3858)
-            blend(x0 + 9, 12, 0xFFD890, 0.9f); blend(x0 + 8, 12, 0xFFD890, 0.35f); blend(x0 + 10, 12, 0xFFD890, 0.35f)
-            x0 += 18
-        }
-        val flow = (now / 110 % 9).toInt()
-        for (x in 0 until MW) {
-            val ry = 22 - x / 3
-            for (y in ry + 2 until treadY(x)) blend(x, y, 0x8FA6C8, 0.16f)
-            cv.px(x, ry, if ((x + flow) % 9 < 2) 0xFFC765 else 0x8A6A4C)
-            cv.px(x, ry + 1, 0x3A2C2A)
-        }
-        for (x in 0 until MW) {
-            val y = treadY(x); val edge = x % 6 == 0
-            cv.px(x, y, if (edge) 0xE8C27A else 0xA9A8B4)
-            cv.px(x, y + 1, if (edge) 0x4A4652 else 0x6E6C7A)
-            if (y + 2 < MH) cv.vline(x, y + 2, MH - y - 2, 0x262433)
-            if (y + 4 < MH && (x + slide) % 18 == 0) cv.px(x, y + 4, 0xD89A4E)
-        }
-        for (y in duo.indices) for (x in duo[y].indices) {
-            val c = when (duo[y][x]) {
-                'H' -> 0x3A2418; 'F' -> 0xE0A67E; 'N' -> 0x2E4A86; 'n' -> 0x20345E; 'T' -> 0x46527A; 'R' -> 0xA04A24; 'r' -> 0x7A3418
-                'C' -> 0xC23A48; 'c' -> 0x8E2834; 'J' -> 0x86566A; 'Q' -> 0x1C1A24; 'g' -> 0xFFC870; else -> continue
-            }
-            cv.px(24 + x, 4 + y, c)
-        }
-        heart3(29, 0, dim(0xF0506E, (165 + 60 * sinf(t * 2.2f)).toInt()))
     }
 
     // ============================================================== KOI
