@@ -314,7 +314,17 @@ void showMessage(const String& text, uint32_t color, const String& anim, int dur
 // fx.cpp
 void fxRender(const String& name, uint32_t now);
 void fxTap(int x, int y);
-bool fx2Render(const String& name, uint32_t now);  // fx2.cpp: gatti, scala mobile, koi, meduse
+bool fx2Render(const String& name, uint32_t now);  // fx2.cpp: koi, meduse, aurora, plasma
+const char* fxName(const String& name);           // nome attuale di una scena, anche se arriva col nome vecchio
+void fxEscalator(uint32_t now);                  // fx3.cpp
+void fxCats(uint32_t now);
+void fxCatsTap(int x, int y, uint32_t now);
+void fxSnow(uint32_t now);
+void fxSnowTap(int x, int y, uint32_t now);
+void fxFireflies(uint32_t now);
+void fxFirefliesTap(int x, int y, uint32_t now);
+void fxClouds(uint32_t now);
+void fxCloudsTap(int x, int y, uint32_t now);
 bool fx2Tap(const String& name, int x, int y);
 void gameStart(const String& name);
 void gameKey(const String& k);

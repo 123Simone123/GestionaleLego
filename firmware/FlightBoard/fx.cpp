@@ -42,27 +42,6 @@ static void fxFire(uint32_t) {
     for (int x = 0; x < MW; x++) cv.drawPixel(x, y, firePal[heat[y * MW + x]]);
 }
 
-// ---------------------------------------------------------------- matrix
-struct Drop { float y, v; uint8_t len; };
-static Drop drops[MW];
-static bool dropsInit = false;
-static void fxMatrix(uint32_t now) {
-  float dt = frameDt(now);
-  if (!dropsInit) { dropsInit = true; for (auto& d : drops) { d.y = -random(40); d.v = 8 + random(18); d.len = 4 + random(10); } }
-  for (int x = 0; x < MW; x++) {
-    Drop& d = drops[x];
-    d.y += d.v * dt;
-    if (d.y - d.len > MH) { d.y = -random(20); d.v = 8 + random(18); d.len = 4 + random(10); }
-    int hy = (int)d.y;
-    for (int k = 0; k < d.len; k++) {
-      int y = hy - k;
-      if (y < 0 || y >= MH) continue;
-      uint8_t v = 255 - k * 230 / d.len;
-      cv.drawPixel(x, y, k == 0 ? rgb(190, 255, 190) : rgb(0, v, v / 6));
-    }
-  }
-}
-
 // ---------------------------------------------------------------- aurora
 static void fxAurora(uint32_t now) {
   float t = now / 1000.0f;
@@ -153,36 +132,6 @@ static void fxRipples(uint32_t now) {
     }
 }
 
-// ---------------------------------------------------------------- nebula
-struct Nova { int x, y; uint32_t t; };
-static Nova nova = {0, 0, 0};
-static void fxNebula(uint32_t now) {
-  float t = now / 1000.0f;
-  for (int y = 0; y < MH; y++)
-    for (int x = 0; x < MW; x++) {
-      float v = sinf(x * 0.13f + t * 0.4f) + sinf((x + y) * 0.09f - t * 0.3f) + sinf(sqrtf((x - 32) * (x - 32) + (y - 16) * (y - 16) * 4) * 0.18f - t * 0.5f);
-      v = (v + 3) / 6;
-      float m = constrain((v - 0.45f) * 2.2f, 0.0f, 1.0f), c = constrain((0.55f - v) * 2.0f, 0.0f, 1.0f);
-      cv.drawPixel(x, y, rgb((uint8_t)(m * 150), (uint8_t)(c * 60), (uint8_t)(m * 120 + c * 140)));
-    }
-  for (int i = 0; i < 22; i++) {
-    int x = (i * 41 + 7) % MW, y = (i * 23 + 5) % MH;
-    if (sinf(t * 3 + i * 1.3f) > -0.3f) cv.drawPixel(x, y, C_WHITE);
-  }
-  uint32_t ph = now % 7000;
-  if (ph < 700) {  // stella cadente
-    int x = 70 - ph / 8, y = ph / 40;
-    for (int k = 0; k < 6; k++) cv.drawPixel(x + k, y - k / 2, dim565(C_WHITE, 255 - k * 40));
-  }
-  if (nova.t && now - nova.t < 1500) {
-    int r = (now - nova.t) / 60;
-    uint8_t v = 255 - (now - nova.t) * 255 / 1500;
-    cv.drawCircle(nova.x, nova.y, r, dim565(C_CYAN, v));
-    cv.drawCircle(nova.x, nova.y, r / 2, dim565(C_WHITE, v));
-    cv.fillCircle(nova.x, nova.y, 1, C_WHITE);
-  }
-}
-
 // ---------------------------------------------------------------- plasma
 static void fxPlasma(uint32_t now) {
   float t = now / 1000.0f;
@@ -193,57 +142,16 @@ static void fxPlasma(uint32_t now) {
     }
 }
 
-// ------------------------------------------------------------- starfield
-// Viaggio in 3D verso un punto di fuga al centro: x e y restano fissi, z scende a velocità costante
-// e la prospettiva fa accelerare le stelle. La scia unisce il punto di adesso a dov'era poco prima.
-static const float STAR_FAR = 9.0f, STAR_NEAR = 0.35f, STAR_TAIL = 0.55f, STAR_K = 26.0f;
-struct Star { float x, y, z; };
-static Star stars[56];
-static bool starsInit = false;
-static void starSpawn(Star& s, float z) {
-  do { s.x = random(-1500, 1501) / 100.0f; s.y = random(-800, 801) / 100.0f; } while (fabsf(s.x) < 0.5f && fabsf(s.y) < 0.5f);  // mai incontro all'occhio
-  s.z = z;
-}
-static void starPixel(int x, int y, uint8_t r, uint8_t g, uint8_t b) {  // dove due scie si toccano vince la più chiara
-  if (x < 0 || y < 0 || x >= MW || y >= MH) return;
-  uint16_t p = cv.getPixel(x, y);
-  cv.drawPixel(x, y, rgb(max(r, r565(p)), max(g, g565(p)), max(b, b565(p))));
-}
-static void fxStarfield(uint32_t now) {
-  float dt = frameDt(now);
-  if (!starsInit) { starsInit = true; for (auto& s : stars) starSpawn(s, STAR_NEAR + random(1, 866) / 100.0f); }
-  cv.fillScreen(rgb(1, 2, 10));
-  for (auto& s : stars) {
-    s.z -= dt * 1.15f;
-    if (!(s.z > STAR_NEAR)) starSpawn(s, STAR_FAR);        // z resta sempre positivo, anche con un valore guasto
-    const float x1 = 31.5f + s.x / s.z * STAR_K * 0.5f, y1 = 15.5f + s.y / s.z * STAR_K * 0.5f;
-    const float zp = s.z + STAR_TAIL;
-    const float x0 = 31.5f + s.x / zp * STAR_K * 0.5f, y0 = 15.5f + s.y / zp * STAR_K * 0.5f;
-    if (x0 < -1 || x0 > MW || y0 < -1 || y0 > MH) { starSpawn(s, STAR_FAR); continue; }  // uscita anche la coda
-    const float near = 1 - (s.z - STAR_NEAR) / (STAR_FAR - STAR_NEAR);   // 0 lontana, 1 vicina
-    const float fade = min(1.0f, (STAR_FAR - s.z) * 0.8f);               // nasce piano in fondo
-    const float lum = (0.14f + 0.86f * near * sqrtf(near)) * fade;
-    const float len = max(fabsf(x1 - x0), fabsf(y1 - y0));
-    const int n = constrain((int)ceilf(len), 1, 12);
-    for (int i = 0; i <= n; i++) {
-      float k = (float)i / n;                                            // 0 coda, 1 testa
-      if (len < 1 && i < n) continue;                                    // lontana: un solo pixel
-      float v = lum * k * k;
-      starPixel((int)roundf(x0 + (x1 - x0) * k), (int)roundf(y0 + (y1 - y0) * k), (uint8_t)(v * (150 + 62 * k)), (uint8_t)(v * (180 + 36 * k)), (uint8_t)(v * 236));
-    }
-  }
-}
+// Le tre scene sostituite nella release 12: chi ha ancora il nome vecchio in memoria (o un'app non aggiornata) vede la nuova.
+const char* fxName(const String& n) { return n == "matrix" ? "snow" : n == "starfield" ? "fireflies" : n == "nebula" ? "clouds" : n.c_str(); }
 
 void fxRender(const String& n, uint32_t now) {
   if (fx2Render(n, now)) return;
   if (n == "fire") fxFire(now);
-  else if (n == "matrix") fxMatrix(now);
   else if (n == "aurora") fxAurora(now);
   else if (n == "lava") fxLava(now);
   else if (n == "ripples") fxRipples(now);
-  else if (n == "nebula") fxNebula(now);
   else if (n == "plasma") fxPlasma(now);
-  else if (n == "starfield") fxStarfield(now);
   else fxFire(now);
 }
 

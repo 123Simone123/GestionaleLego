@@ -121,6 +121,7 @@ bool cfgFromJson(JsonObjectConst o) {
   cfg.lon = constrain(cfg.lon, -180.0f, 180.0f);
   cfg.nightLux = constrain(cfg.nightLux, 0, 1000);
   cfg.lavaPal = constrain(cfg.lavaPal, 0, 3);
+  if (cfg.fx != fxName(cfg.fx)) cfg.fx = String(fxName(cfg.fx));   // scene sostituite: dal nome vecchio a quello nuovo
   cfg.mqttPort = constrain(cfg.mqttPort, 1, 65535);
   if (cfg.nightMode != "off" && cfg.nightMode != "none") cfg.nightMode = "red";
   if (!listHas("nearest,lowest,cycle,favorites", cfg.priority.c_str())) cfg.priority = "nearest";
