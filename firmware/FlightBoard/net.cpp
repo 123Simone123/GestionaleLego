@@ -92,16 +92,16 @@ static void onWs(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventType typ
 static const char SETUP_HTML[] PROGMEM = R"HTML(<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
 <title>LEO-01 Setup</title><style>body{background:#0b0f17;color:#dfe6f0;font-family:monospace;padding:20px}input,select,button{width:100%;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #2a3446;background:#121826;color:#fff;font-family:monospace}
 button{background:#5ac8fa;color:#001;font-weight:bold}h2{color:#5ac8fa}</style></head><body>
-<h2>LEO-01 // MATRIX OS</h2><p>Collega il display al Wi-Fi di casa (2.4 GHz).</p>
-<form method=POST action=/wifi><select name=ssid id=s>%OPTS%</select><input name=ssid2 placeholder="...oppure scrivi il nome della rete">
-<input name=pass type=password placeholder=Password><button>SALVA E RIAVVIA</button></form></body></html>)HTML";
+<h2>LEO-01 // MATRIX OS</h2><p>Connect the display to your home Wi-Fi (2.4 GHz).</p>
+<form method=POST action=/wifi><select name=ssid id=s>%OPTS%</select><input name=ssid2 placeholder="...or type the network name">
+<input name=pass type=password placeholder=Password><button>SAVE AND RESTART</button></form></body></html>)HTML";
 
 static const char HOME_HTML[] PROGMEM = R"HTML(<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
 <title>LEO-01</title><style>body{background:#0b0f17;color:#dfe6f0;font-family:monospace;padding:20px}a,button,input{display:block;margin:10px 0;color:#5ac8fa}
 button{padding:12px;border-radius:10px;border:0;background:#5ac8fa;color:#001;font-weight:bold;width:100%}</style></head><body>
-<h2>LEO-01 // MATRIX OS</h2><p>Firmware %FW% &middot; IP %IP%</p><p>Usa l'app Android per controllare il display.</p>
-<a href=/api/state>Stato (JSON)</a><h3>Aggiornamento firmware</h3>
-<form method=POST action=/update enctype=multipart/form-data><input type=file name=fw accept=.bin><button>CARICA FIRMWARE</button></form></body></html>)HTML";
+<h2>LEO-01 // MATRIX OS</h2><p>Firmware %FW% &middot; IP %IP%</p><p>Use the Android app to control the display.</p>
+<a href=/api/state>Status (JSON)</a><h3>Firmware update</h3>
+<form method=POST action=/update enctype=multipart/form-data><input type=file name=fw accept=.bin><button>UPLOAD FIRMWARE</button></form></body></html>)HTML";
 
 static String setupPage() {
   String opts;
@@ -143,9 +143,9 @@ static void setupRoutes() {
     String ssid = r->hasParam("ssid2", true) ? r->getParam("ssid2", true)->value() : "";
     if (!ssid.length() && r->hasParam("ssid", true)) ssid = r->getParam("ssid", true)->value();
     String pass = r->hasParam("pass", true) ? r->getParam("pass", true)->value() : "";
-    if (!ssid.length()) { r->send(400, "text/plain", "SSID mancante"); return; }
+    if (!ssid.length()) { r->send(400, "text/plain", "Missing SSID"); return; }
     wifiCredsSave(ssid, pass);
-    r->send(200, "text/html", "<body style='background:#0b0f17;color:#5ac8fa;font-family:monospace;padding:20px'><h2>Salvato. Riavvio...</h2>");
+    r->send(200, "text/html", "<body style='background:#0b0f17;color:#5ac8fa;font-family:monospace;padding:20px'><h2>Saved. Restarting...</h2>");
     pushCmd("{\"cmd\":\"reboot\"}");
   });
   server.on("/api/state", HTTP_GET, [](AsyncWebServerRequest* r) {
@@ -201,7 +201,7 @@ static void setupRoutes() {
   // aggiornamento firmware via HTTP (dall'app o dal browser)
   server.on("/update", HTTP_POST,
     [](AsyncWebServerRequest* r) {
-      AsyncWebServerResponse* res = r->beginResponse(updOk ? 200 : 500, "text/plain", updOk ? "OK, riavvio" : String("ERRORE ") + Update.errorString());
+      AsyncWebServerResponse* res = r->beginResponse(updOk ? 200 : 500, "text/plain", updOk ? "OK, restarting" : String("ERROR ") + Update.errorString());
       res->addHeader("Connection", "close");
       r->send(res);
       if (updOk) pushCmd("{\"cmd\":\"reboot\",\"delay\":1200}");

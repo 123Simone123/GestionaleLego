@@ -159,7 +159,6 @@ void fxTap(int x, int y) {
   x = constrain(x, 1, MW - 2); y = constrain(y, 1, MH - 2);
   if (fx2Tap(cfg.fx, x, y)) return;
   if (cfg.fx == "ripples") dropAt(x, y, 1200);
-  else if (cfg.fx == "nebula") nova = {x, y, millis()};
   else if (cfg.fx == "lava") { balls[random(5)].x = x; }
 }
 
@@ -213,7 +212,7 @@ uint32_t gameLastInputMs() { return lastInputMs; }
 void gameKey(const String& k) {
   if (!ui.game.length()) return;
   if (k == "a" || k == "up" || k == "down" || k == "left" || k == "right") lastInputMs = millis();
-  if (ui.over && (k == "a" || k == "up")) { gameStart(ui.game); return; }
+  if (k == "restart" || (ui.over && (k == "a" || k == "up"))) { gameStart(ui.game); return; }
   if (ui.game == "snake") {
     if (k == "up" && sdy == 0) { ndx = 0; ndy = -1; }
     else if (k == "down" && sdy == 0) { ndx = 0; ndy = 1; }
@@ -231,11 +230,17 @@ static void scoreText() {
   cv.setCursor(MW - s.length() * 6, 0);
   cv.print(s);
 }
+// Riquadro su misura del testo, opaco e disegnato per ultimo. Tra GAME e OVER 4 px invece di 7:
+// così restano 3 px puliti tra lettere e bordo e il box (58 px) è centrato esatto sui 64.
 static void overText() {
-  cv.fillRect(8, 9, 48, 14, rgb(30, 0, 0));
-  cv.drawRect(8, 9, 48, 14, C_RED);
-  cv.setFont(NULL); cv.setTextSize(1); cv.setTextColor(C_AMBER);
-  cv.setCursor(11, 12); cv.print("GAME OVER");
+  const int wordW = 4 * 6 - 1, textW = wordW + 4 + wordW, boxW = textW + 8, boxH = 7 + 6;
+  const int boxX = (MW - boxW) / 2, boxY = (MH - boxH) / 2;   // righe 9..21: il punteggio sta in 0..6
+  const int textX = boxX + (boxW - textW) / 2;
+  cv.fillRect(boxX + 1, boxY + 1, boxW - 2, boxH - 2, rgb24(0x0B0507));
+  cv.drawRect(boxX, boxY, boxW, boxH, rgb24(0xFF2828));
+  cv.setFont(NULL); cv.setTextSize(1); cv.setTextColor(rgb24(0xFFA818));
+  cv.setCursor(textX, boxY + 3); cv.print("GAME");
+  cv.setCursor(textX + wordW + 4, boxY + 3); cv.print("OVER");
 }
 
 void gameRender(uint32_t now) {
@@ -285,6 +290,8 @@ void gameRender(uint32_t now) {
     cv.drawPixel(10, y, C_RED);
     cv.drawFastVLine(13, y, 3, dim565(C_WHITE, 160));
     cv.drawPixel(15, y + 1, C_CYAN);
+    const int sw = String(ui.score).length() * 6;                 // fondo scuro: il punteggio si legge anche sopra un tubo
+    cv.fillRect(MW - sw - 1, 0, sw + 1, 8, rgb24(0x0B0507));
     scoreText();
   }
   if (ui.over) overText();

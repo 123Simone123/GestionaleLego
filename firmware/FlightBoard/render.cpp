@@ -459,28 +459,96 @@ static void vSL(uint32_t now) {
 // titolo y 4..10, artista y 14..18, avanzamento x 28..53 y 27..28, barrette x 56..63 y 23..28.
 static const int SP_CY = 3, SP_TX = 28;
 
-// testo che non entra: fermo 2 s, scorre fino in fondo, fermo 2 s, ricomincia
-static void marqueeHold(int x0, int x1, int y, const char* s, uint16_t c, bool big, uint32_t t, int speed) {
-  int over = (int)strlen(s) * (big ? 6 : 4) - 1 - (x1 - x0 + 1);
-  int off = 0;
-  if (over > 0) {
-    uint32_t travel = (uint32_t)over * 1000 / speed;
-    uint32_t p = t % (travel + 4000);
-    off = p < 2000 ? 0 : p < 2000 + travel ? (int)((p - 2000) * speed / 1000) : over;
+// Riga di Spotify. Tre casi, decisi una volta sola quando il testo cambia:
+//  entra                        -> ferma a x0
+//  esce di 4 px o meno, oppure
+//  basta stringere le lettere   -> ferma e intera, partendo da xTight (margine più stretto)
+//  più lunga                    -> ciclo: 2 s ferma, scorre a 16 px/s, 1,5 s in fondo, breve dissolvenza, da capo
+static const int SP_CHARS = 16;                 // oltre questa lunghezza non può stare ferma
+struct SpLine { char s[64] = ""; bool ready = false, still = false; int8_t from = -1; int over = 0; int8_t x[SP_CHARS]; };
+
+// colonne accese di una lettera, dalla vera mappa del font: bit 0 = riga più alta
+static int inkOf(char ch, bool big, uint8_t* col) {
+  static GFXcanvas1 g(8, 8);
+  g.fillScreen(0); g.cp437(true); g.setTextWrap(false); g.setTextColor(1);
+  g.setFont(big ? NULL : &TomThumb); g.setCursor(0, big ? 0 : 5); g.write((uint8_t)ch);
+  int a = 8, b = -1;
+  for (int x = 0; x < 8; x++) {
+    col[x] = 0;
+    for (int y = 0; y < 8; y++) if (g.getPixel(x, y)) col[x] |= 1 << y;
+    if (col[x]) { a = min(a, x); b = x; }
   }
+  if (b < 0) return 0;                          // spazio
+  for (int x = 0; x + a < 8; x++) col[x] = col[x + a];
+  for (int x = 8 - a; x < 8; x++) col[x] = 0;
+  return (b - a + 1) | (a << 4);
+}
+
+static void spFit(SpLine& l, const char* s, bool big, int x0, int x1, int xTight) {
+  if (l.ready && l.from == xTight && !strncmp(l.s, s, sizeof(l.s) - 1)) return;
+  strlcpy(l.s, s, sizeof(l.s));
+  l.ready = true; l.from = xTight;
+  const int n = strlen(s), adv = big ? 6 : 4;
+  l.over = n * adv - 1 - (x1 - x0 + 1);
+  l.still = l.over <= 0;
+  if (l.still || n > SP_CHARS) return;
+  // lettere accostate: larghezza vera di ognuna più 1 px, spazi da 2 px
+  uint8_t ink[SP_CHARS][8]; int w[SP_CHARS], lead[SP_CHARS], total = 0;
+  for (int i = 0; i < n; i++) {
+    int q = inkOf(s[i], big, ink[i]);
+    w[i] = q & 15; lead[i] = q >> 4;
+    total += w[i] ? w[i] + (i < n - 1 ? 1 : 0) : 2;
+  }
+  int gap[SP_CHARS];
+  for (int i = 0; i < n; i++) gap[i] = w[i] && i < n - 1 ? 1 : 0;
+  int extra = total - (x1 - xTight + 1);
+  if (extra > 0 && l.over > 4) return;          // non basta: scorre
+  // ultimi pixel: si toglie lo spazio tra le coppie che si toccano meno
+  while (extra > 0) {
+    int best = -1, bc = 99;
+    for (int i = 0; i + 1 < n; i++) {
+      if (!gap[i] || !w[i + 1]) continue;
+      uint8_t r = ink[i + 1][0], a = ink[i][w[i] - 1];
+      int c = __builtin_popcount(a & (r | (r << 1) | (r >> 1)));
+      if (c < bc) { bc = c; best = i; }
+    }
+    if (best < 0) return;
+    gap[best] = 0; extra--;
+  }
+  l.still = true;
+  for (int i = 0, x = xTight; i < n; i++) { l.x[i] = x - lead[i]; x += w[i] ? w[i] + gap[i] : 2; }
+}
+
+static void spLine(SpLine& l, int x0, int x1, int xTight, int y, const char* s, uint16_t c, bool big, uint32_t t) {
+  spFit(l, s, big, x0, x1, xTight);
+  if (l.still && l.over <= 0) { big ? txtB(x0, y, s, c) : txtS(x0, y, s, c); return; }
+  if (l.still) {
+    char one[2] = "";
+    for (int i = 0; s[i]; i++) if (s[i] != ' ') { one[0] = s[i]; big ? txtB(l.x[i], y, one, c) : txtS(l.x[i], y, one, c); }
+    return;
+  }
+  const uint32_t HOLD = 2000, END = 1500, FADE = 200, SPEED = 16;
+  const int dist = l.over + 2;
+  const uint32_t travel = (uint32_t)dist * 1000 / SPEED;
+  const uint32_t p = t % (HOLD + travel + END + FADE);
+  int off = p < HOLD ? 0 : p < HOLD + travel ? (int)((p - HOLD) * SPEED / 1000) : dist;
+  int lum = 255;
+  if (p >= HOLD + travel + END) lum = 255 - (int)((p - HOLD - travel - END) * 255 / FADE);
+  else if (p < FADE && t >= HOLD) lum = (int)(p * 255 / FADE);   // rientro morbido, non al primo passaggio
   cv.clip(x0, 0, x1, MH - 1);
-  big ? txtB(x0 - off, y, s, c) : txtS(x0 - off, y, s, c);
+  if (lum > 0) big ? txtB(x0 - off, y, s, dim565(c, lum)) : txtS(x0 - off, y, s, dim565(c, lum));
   cv.noClip();
 }
 
-// senza copertina: un vinile, stesse dimensioni
+// senza copertina: un vinile con raggio più piccolo di 1 px, così resta più posto al testo
+static const int VINYL = COVER - 2;
 static void drawVinyl(int x0, int y0) {
-  for (int y = 0; y < COVER; y++)
-    for (int x = 0; x < COVER; x++) {
-      int dx = 2 * x - (COVER - 1), dy = 2 * y - (COVER - 1);  // distanze doppie: centro tra i pixel
+  for (int y = 0; y < VINYL; y++)
+    for (int x = 0; x < VINYL; x++) {
+      int dx = 2 * x - (VINYL - 1), dy = 2 * y - (VINYL - 1);  // distanze doppie: centro tra i pixel
       int d = dx * dx + dy * dy;
-      if (d > 25 * 25) continue;
-      uint16_t c = d <= 2 ? 0 : d < 9 * 9 ? rgb(24, 130, 70) : (d > 13 * 13 && d < 15 * 15) || (d > 19 * 19 && d < 21 * 21) ? rgb(74, 74, 92) : rgb(40, 40, 52);
+      if (d > 23 * 23) continue;
+      uint16_t c = d <= 2 ? 0 : d < 9 * 9 ? rgb(24, 130, 70) : (d > 12 * 12 && d < 14 * 14) || (d > 17 * 17 && d < 19 * 19) ? rgb(74, 74, 92) : rgb(40, 40, 52);
       cv.drawPixel(x0 + x, y0 + y, c);
     }
 }
@@ -488,7 +556,7 @@ static void drawVinyl(int x0, int y0) {
 static void vSpotify(uint32_t now) {
   static SpotifyNow s;  // istantanea del core 1
   { Lock l; s = D.sp; }
-  if (!s.configured) { txtSC(6, "SPOTIFY", C_GREEN); txtSC(16, "COLLEGA", C_GREY); txtSC(23, "DALL'APP", C_GREY); return; }
+  if (!s.configured) { txtSC(6, "SPOTIFY", C_GREEN); txtSC(16, "LINK FROM", C_GREY); txtSC(23, "THE APP", C_GREY); return; }
   SpotifySubstate st = getSpotifySubstate();
   if (!isSpotifyActive()) { txtSC(8, "SPOTIFY", C_GREEN); txtSC(18, "NOT PLAYING", C_GREY); return; }
 
@@ -503,9 +571,12 @@ static void vSpotify(uint32_t now) {
 
   const uint16_t TITLE = rgb(205, 205, 215);
   if (s.hasCover) cv.drawRGBBitmap(0, SP_CY, s.cover, COVER, COVER);
-  else drawVinyl(0, SP_CY);
-  marqueeHold(SP_TX, 63, 4, s.ledTitle, TITLE, true, now - textAt, 14);
-  marqueeHold(SP_TX, 63, 14, s.ledArtist, dim565(TITLE, 166), false, now - textAt, 10);
+  else drawVinyl(0, SP_CY + 1);
+  static SpLine title, artist;
+  // il testo fermo finisce al massimo a x = 62: resta 1 px di margine. Il vinile all'altezza del titolo è già curvo
+  const int tight = s.hasCover ? COVER + 1 : VINYL;
+  spLine(title, SP_TX, 62, tight, 4, s.ledTitle, TITLE, true, now - textAt);
+  spLine(artist, SP_TX, 62, s.hasCover ? tight : VINYL + 1, 14, s.ledArtist, dim565(TITLE, 166), false, now - textAt);
 
   if (s.dur > 0) {
     int32_t since = (int32_t)(now - s.at);  // può essere appena negativo: s.at lo scrive l'altro core

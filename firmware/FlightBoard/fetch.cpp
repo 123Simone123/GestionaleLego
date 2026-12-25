@@ -332,11 +332,11 @@ static void fetchFlights(const Config& c) {
       String why;
       uint8_t pri = FP_ALERT;
       if (c.alertEmergency && (!strcmp(f.sq, "7700") || !strcmp(f.sq, "7600") || !strcmp(f.sq, "7500")))
-        { why = String("EMERGENZA SQUAWK ") + f.sq; pri = FP_EMERGENCY; }
+        { why = String("EMERGENCY SQUAWK ") + f.sq; pri = FP_EMERGENCY; }
       else if (c.alertFav && (listHas(c.favFlights, f.disp) || listHas(c.favFlights, f.cs)))
-        why = "Volo preferito";
+        why = "Favourite flight";
       else if (c.alertRare && listHas(c.rareTypes, f.type))
-        why = String("Aereo speciale ") + f.type;
+        why = String("Rare aircraft ") + f.type;
       if (D.watch.on && (!strcmp(D.watch.cs, f.cs) || !strcmp(D.watch.cs, f.disp))) pri = FP_WATCH;
       // scheda sul display: la frequenza la regolano cooldown e deduplica nel loop
       if (pri == FP_WATCH || pri == FP_EMERGENCY || (why.length() && !f.ground)) { FlightCand fc; fc.f = f; fc.pri = pri; cands.push_back(fc); }
