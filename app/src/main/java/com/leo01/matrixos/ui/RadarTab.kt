@@ -32,6 +32,7 @@ import com.leo01.matrixos.data.Flight
 import com.leo01.matrixos.data.FlightCodes
 import com.leo01.matrixos.data.Fw
 import com.leo01.matrixos.data.PhoneLocation
+import com.leo01.matrixos.i18n.I18n
 import com.leo01.matrixos.i18n.S
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -55,13 +56,13 @@ fun RadarTab(vm: BoardVm) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Panel(Modifier.weight(1f), color = C.Card2) {
             MonoText("✈ " + S.skyToday.t.uppercase(), C.Amber, 11, FontWeight.Bold)
-            MonoText(S.nFlights.t.format(st.statCount), C.Text, 16, FontWeight.Bold)
+            MonoText(S.nFlights.t.format(I18n.num(st.statCount)), C.Text, 16, FontWeight.Bold)
             MonoText(if (st.statTop.isNotBlank()) "top ${Airlines.name(st.statTop)} ×${st.statTopN}" else S.waiting.t, C.Sub, 10)
         }
         Panel(Modifier.weight(1f), color = C.Card2) {
             MonoText("↓ " + S.lowest.t.uppercase(), C.Green, 11, FontWeight.Bold)
             MonoText(st.statLow.ifBlank { "—" }, C.Text, 16, FontWeight.Bold)
-            MonoText(if (st.statLowAlt > 0) "%,d ft".format(st.statLowAlt) else "", C.Sub, 10)
+            MonoText(if (st.statLowAlt > 0) "${I18n.num(st.statLowAlt)} ft" else "", C.Sub, 10)
         }
     }
 
@@ -89,7 +90,7 @@ fun RadarTab(vm: BoardVm) {
     ) {
         RadarScope(st.flights, st.radius, Modifier.padding(top = 10.dp).fillMaxWidth().height(170.dp))
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MonoText("● <5,000 ft", C.Green, 10); MonoText("● 5–15,000", C.Cyan, 10); MonoText("● >15,000", C.Amber, 10)
+            MonoText("● <${I18n.num(5000)} ft", C.Green, 10); MonoText("● 5–${I18n.num(15000)}", C.Cyan, 10); MonoText("● >${I18n.num(15000)}", C.Amber, 10)
         }
     }
 
@@ -101,7 +102,9 @@ fun RadarTab(vm: BoardVm) {
     ) {
         Spacer(Modifier.height(8.dp))
         if (st.fids.isEmpty()) Text(
-            if (!cfg.optBoolean("hasSwedaviaKey")) S.fidsNeedKey.t else st.fidsErr.ifBlank { S.noData.t },
+            if (!hasSwedaviaKey(cfg)) S.fidsNeedKey.t
+            // appena salvata la chiave il pannello può mandare ancora per qualche secondo il vecchio avviso
+            else st.fidsErr.takeUnless { it.startsWith("SWEDAVIA KEY") }.orEmpty().ifBlank { S.noData.t },
             color = C.Sub, fontSize = 12.sp,
         )
         st.fids.take(6).forEach { r ->
@@ -144,9 +147,9 @@ fun RadarTab(vm: BoardVm) {
         onAir = shown == "stats", onProject = { vm.cmd("view", "v" to "stats") },
     ) {
         Spacer(Modifier.height(6.dp))
-        StatLine(S.statPasses.t, "${st.statCount}")
+        StatLine(S.statPasses.t, I18n.num(st.statCount))
         StatLine(S.statTopAirline.t, if (st.statTop.isBlank()) "—" else "${Airlines.name(st.statTop)} (${st.statTopN})")
-        StatLine(S.statLowest.t, if (st.statLow.isBlank()) "—" else "${st.statLow} · %,d ft".format(st.statLowAlt))
+        StatLine(S.statLowest.t, if (st.statLow.isBlank()) "—" else "${st.statLow} · ${I18n.num(st.statLowAlt)} ft")
         StatLine(S.statClosest.t, if (st.statClose.isBlank()) "—" else "${st.statClose} · %.1f km".format(st.statCloseKm))
     }
 
@@ -164,7 +167,7 @@ private fun StatLine(k: String, v: String) {
 private fun FlightRow(f: Flight, onAir: Boolean, onProject: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (onAir) C.Green.copy(alpha = 0.06f) else C.Card2).padding(10.dp),
+            .background(if (onAir) airColor().copy(alpha = 0.06f) else C.Card2).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -182,7 +185,7 @@ private fun FlightRow(f: Flight, onAir: Boolean, onProject: () -> Unit) {
             val route = if (f.from.isNotBlank()) "${f.from} → ${f.to}" else f.reg
             MonoText("${Airlines.name(f.op, S.privateFlight.t)} · $route", C.Sub, 11)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MonoText(if (f.ground) "GND" else "%,d ft".format(f.alt), altColor(f), 11)
+                MonoText(if (f.ground) "GND" else "${I18n.num(f.alt)} ft", altColor(f), 11)
                 if (f.vr > 300) Icon(Icons.Default.ArrowUpward, null, tint = C.Green, modifier = Modifier.size(12.dp))
                 if (f.vr < -300) Icon(Icons.Default.ArrowDownward, null, tint = C.Red, modifier = Modifier.size(12.dp))
                 MonoText(" · ${f.gs} kt · ${f.brg}", C.Sub, 11)
@@ -266,8 +269,8 @@ private fun WatchCard(vm: BoardVm) {
                     listOfNotNull(
                         w.status,
                         if (w.pct >= 0) "${w.pct}%" else null,
-                        if (w.found) "%,d ft · %d kt".format(w.alt, w.gs) else null,
-                        if (w.rem >= 0) "${w.rem} km" else null,
+                        if (w.found) "${I18n.num(w.alt)} ft · ${w.gs} kt" else null,
+                        if (w.rem >= 0) "${I18n.num(w.rem)} km" else null,
                         if (w.eta.isNotBlank()) "ETA ${w.eta}" else null,
                     ).joinToString(" · "),
                     C.Green, 11, maxLines = 2,
@@ -276,6 +279,9 @@ private fun WatchCard(vm: BoardVm) {
         }
     }
 }
+
+/** Chiave Swedavia presente: lo dice il display (hasSwedaviaKey) oppure la copia locale appena salvata. */
+internal fun hasSwedaviaKey(cfg: org.json.JSONObject) = cfg.optBoolean("hasSwedaviaKey") || cfg.optString("swedaviaKey").isNotBlank()
 
 /** Zona, quota, scelta dell'aereo e posizione: vive nelle Impostazioni. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -302,7 +308,7 @@ internal fun RadarSettings(vm: BoardVm) {
     Column {
         SectionLabel(S.radiusKm.t.format(radius.toInt()))
         NeonSlider(radius, 1f..50f, onChange = { radius = it }, onDone = { vm.saveConfig(JSONObject().put("radiusKm", radius.toInt())) })
-        SectionLabel(S.altitudeRange.t.format(alt.start.toInt(), alt.endInclusive.toInt()))
+        SectionLabel(S.altitudeRange.t.format(I18n.num(alt.start.toInt()), I18n.num(alt.endInclusive.toInt())))
         NeonRangeSlider(
             alt, 0f..Fw.ALT_LIMIT.toFloat(), 500f, onChange = { alt = it },
             onDone = { vm.saveConfig(JSONObject().put("altMin", alt.start.toInt()).put("altMax", alt.endInclusive.toInt())) },

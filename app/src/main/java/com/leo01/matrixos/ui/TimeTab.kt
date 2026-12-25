@@ -16,7 +16,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -177,6 +183,8 @@ internal fun SpotifyPill(state: String) = when (state) {
     else -> Badge(S.spUnlinked.t, C.Sub)
 }
 
+private const val SPOTIFY_DASHBOARD = "https://developer.spotify.com/dashboard"
+
 /** Collegamento dell'account (OAuth PKCE nel browser): vive nelle Impostazioni. */
 @Composable
 internal fun SpotifySetup(vm: BoardVm) {
@@ -184,8 +192,21 @@ internal fun SpotifySetup(vm: BoardVm) {
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
     var clientId by remember(cfg) { mutableStateOf(cfg.optString("spClientId")) }
-    Text(S.spotifySteps.t.format(SpotifyAuth.REDIRECT), color = C.Sub, fontSize = 12.sp, lineHeight = 17.sp)
-    TextButton({ uri.openUri("https://developer.spotify.com/dashboard") }) { Text(S.openSpotifyDash.t, color = C.Cyan) }
+    // nelle istruzioni l'indirizzo è un vero link; il Redirect URI resta testo, perché va copiato e non aperto
+    val steps = S.spotifySteps.t.format(SpotifyAuth.REDIRECT)
+    val site = "developer.spotify.com"
+    val at = steps.indexOf(site)
+    Text(
+        buildAnnotatedString {
+            if (at < 0) append(steps) else {
+                append(steps.substring(0, at))
+                withLink(LinkAnnotation.Url(SPOTIFY_DASHBOARD, TextLinkStyles(SpanStyle(color = C.Cyan, textDecoration = TextDecoration.Underline)))) { append(site) }
+                append(steps.substring(at + site.length))
+            }
+        },
+        color = C.Sub, fontSize = 12.sp, lineHeight = 17.sp,
+    )
+    LinkPill(S.openSpotifyDash.t) { uri.openUri(SPOTIFY_DASHBOARD) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Field(clientId, { clientId = it.trim() }, "Client ID", Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))

@@ -9,8 +9,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +52,7 @@ object C {
     val Violet = Color(0xFFC08BFF)
     val Red = Color(0xFFFF5A5A)
     val Pink = Color(0xFFFF5C9A)
+    val Preview = Color(0xFFB08D4C)
     val LedOff = Color(0xFF151B26)
 }
 
@@ -85,35 +89,43 @@ fun Panel(modifier: Modifier = Modifier, color: Color = C.Card, content: @Compos
     )
 }
 
+/** Vero quando il display risponde (casa o cloud): senza, ciò che si vede è solo un'anteprima. */
+val LocalLinked = compositionLocalOf { false }
+
+/** Colore di ciò che è in onda: verde sul display vero, ambra spenta in anteprima. */
+@Composable
+fun airColor(): Color = if (LocalLinked.current) C.Green else C.Preview
+
 @Composable
 fun OnAirChip(modifier: Modifier = Modifier) {
+    val color = airColor()
     Row(
         modifier
             .clip(RoundedCornerShape(50))
-            .background(C.Green.copy(alpha = 0.12f))
-            .border(1.dp, C.Green, RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.12f))
+            .border(1.dp, color, RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(C.Green))
+        Box(Modifier.size(6.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(5.dp))
-        MonoText(S.onAir.t.uppercase(), C.Green, 10, FontWeight.Bold)
+        MonoText((if (LocalLinked.current) S.onAir else S.previewLabel).t.uppercase(), color, 10, FontWeight.Bold)
     }
 }
 
 @Composable
-fun SmallBtn(text: String, color: Color = C.Cyan, filled: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun SmallBtn(text: String, color: Color = C.Cyan, filled: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (filled) color else color.copy(alpha = 0.08f))
-            .border(1.dp, color.copy(alpha = if (filled) 1f else 0.6f), RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .background(if (!enabled) C.Card2 else if (filled) color else color.copy(alpha = 0.08f))
+            .border(1.dp, if (enabled) color.copy(alpha = if (filled) 1f else 0.6f) else C.Card2, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
             .heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text, color = if (filled) Color(0xFF07131C) else color, fontFamily = Mono, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            text, color = if (!enabled) C.Sub else if (filled) Color(0xFF07131C) else color, fontFamily = Mono, fontSize = 11.sp, fontWeight = FontWeight.Bold,
             maxLines = 2, textAlign = TextAlign.Center, lineHeight = 13.sp,
         )
     }
@@ -186,10 +198,10 @@ fun SectionLabel(text: String) = MonoText(text.uppercase(), C.Sub, 10, modifier 
 @Composable
 fun Field(
     value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier,
-    singleLine: Boolean = true, mono: Boolean = true,
+    singleLine: Boolean = true, mono: Boolean = true, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
 ) {
     OutlinedTextField(
-        value = value, onValueChange = onChange, singleLine = singleLine, modifier = modifier,
+        value = value, onValueChange = onChange, singleLine = singleLine, maxLines = maxLines, modifier = modifier,
         placeholder = { Text(placeholder, color = C.Sub, fontFamily = Mono, fontSize = 13.sp) },
         textStyle = TextStyle(color = C.Text, fontFamily = if (mono) Mono else null, fontSize = 14.sp),
         shape = RoundedCornerShape(12.dp),
@@ -297,6 +309,37 @@ fun viewName(shown: String, fx: String = ""): String = when (shown) {
     "flappy" -> "Flappy Plane"
     "" -> "—"
     else -> shown
+}
+
+/** Nome breve per la sola barra in alto: le schede tengono quello completo. */
+@Composable
+fun viewShort(shown: String, fx: String = ""): String = when (if (shown == "ambient") fx else shown) {
+    "radar" -> S.shortRadar.t
+    "map" -> S.shortMap.t
+    "cats" -> S.shortCats.t
+    "escalator" -> S.shortEscalator.t
+    "jelly" -> S.shortJelly.t
+    "fire" -> S.shortFire.t
+    "lava" -> S.shortLava.t
+    "aurora" -> S.shortAurora.t
+    "snow" -> S.shortSnow.t
+    "clouds" -> S.shortClouds.t
+    else -> viewName(shown, fx)
+}
+
+/** Pulsante-link: stesso aspetto ovunque, con l'icona che dice "si apre altrove". */
+@Composable
+fun LinkPill(text: String, color: Color = C.Cyan, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.padding(vertical = 6.dp).clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.08f))
+            .border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(50)).clickable(onClick = onClick)
+            .heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = color, modifier = Modifier.size(15.dp))
+    }
 }
 
 @Composable

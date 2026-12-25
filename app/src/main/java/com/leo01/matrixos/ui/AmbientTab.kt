@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,10 +42,10 @@ val FX_LIST = listOf(
     Fx("lava", S.fxLava, C.Red, touch = true),
     Fx("aurora", S.fxAurora, C.Green),
     Fx("ripples", S.fxRipples, C.Cyan, touch = true),
-    Fx("nebula", S.fxNebula, C.Violet, touch = true),
-    Fx("matrix", S.fxMatrix, C.Green),
+    Fx("snow", S.fxSnow, C.Amber, touch = true),
+    Fx("fireflies", S.fxFireflies, C.Green, touch = true),
+    Fx("clouds", S.fxClouds, C.Orange, touch = true),
     Fx("plasma", S.fxPlasma, C.Violet),
-    Fx("starfield", S.fxStarfield, C.Cyan),
 )
 private val LAVA = listOf(S.lavaAmber, S.lavaCyan, S.lavaViolet, S.lavaAcid)
 
@@ -61,11 +62,11 @@ fun AmbientTab(vm: BoardVm) {
             val onAir = ambientOn && st.fx == fx.id
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (onAir) C.Green.copy(alpha = 0.06f) else C.Card2)
-                    .border(1.dp, if (onAir) C.Green.copy(alpha = 0.5f) else C.Border, RoundedCornerShape(12.dp)).padding(10.dp),
+                    .background(if (onAir) airColor().copy(alpha = 0.06f) else C.Card2)
+                    .border(1.dp, if (onAir) airColor().copy(alpha = 0.5f) else C.Border, RoundedCornerShape(12.dp)).padding(10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    MonoText(fx.name.t, fx.color, 13, FontWeight.Bold, Modifier.weight(1f), maxLines = 2)
+                    MonoText(fx.name.t, fx.color, 13, FontWeight.Bold, Modifier.weight(1f).padding(end = 8.dp), maxLines = 2)
                     if (fx.touch) Icon(Icons.Default.TouchApp, null, tint = C.Sub, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
                     ProjectOrAir(onAir) { vm.cmd("fx", "name" to fx.id) }
@@ -84,6 +85,11 @@ fun AmbientTab(vm: BoardVm) {
 private fun Arcade(vm: BoardVm) {
     val st by vm.state.collectAsStateWithLifecycle()
     val playing = st.shown == "snake" || st.shown == "flappy"
+    // gioco a cui si riferisce il tasto: quello a schermo, altrimenti l'ultimo aperto
+    var last by rememberSaveable { mutableStateOf("flappy") }
+    LaunchedEffect(st.shown) { if (playing) last = st.shown }
+    val activeGame = if (playing) st.shown else last
+    val isGameOver = playing && st.over
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(S.arcadeTitle.t, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -116,10 +122,11 @@ private fun Arcade(vm: BoardVm) {
             }
             Box(
                 Modifier.size(108.dp).clip(CircleShape).background(C.Orange).clickable {
-                    if (!playing) vm.cmd("game", "name" to "flappy") else vm.cmd("key", "k" to "a")
+                    if (!playing) vm.cmd("game", "name" to activeGame)
+                    else vm.cmd("key", "k" to if (activeGame == "snake" && !isGameOver) "restart" else "a")
                 },
                 contentAlignment = Alignment.Center,
-            ) { Text("▲\n${S.flapRestart.t}", color = Color(0xFF2A1600), fontWeight = FontWeight.Bold, fontFamily = Mono, textAlign = TextAlign.Center, fontSize = 12.sp, lineHeight = 15.sp) }
+            ) { Text("▲\n" + (if (activeGame == "snake" || isGameOver) S.restart.t else S.flap.t), color = Color(0xFF2A1600), fontWeight = FontWeight.Bold, fontFamily = Mono, textAlign = TextAlign.Center, fontSize = 12.sp, lineHeight = 15.sp) }
         }
     }
 }

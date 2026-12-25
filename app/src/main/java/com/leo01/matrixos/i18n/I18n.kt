@@ -24,6 +24,13 @@ object I18n {
         lang.value = l
         ctx.getSharedPreferences("matrixos", Context.MODE_PRIVATE).edit().putString("lang", l.tag).apply()
     }
+
+    /** Numero intero con il separatore delle migliaia della lingua scelta nell'app, non di quella del telefono. */
+    fun num(v: Int): String {
+        val sep = when (lang.value) { Lang.EN -> ","; Lang.IT, Lang.RO -> "."; Lang.SV -> "\u00A0" }
+        val d = Math.abs(v.toLong()).toString()
+        return (if (v < 0) "-" else "") + d.reversed().chunked(3).joinToString(sep) { it }.reversed()
+    }
 }
 
 /** Un testo nelle quattro lingue. `t` letto in un composable si aggiorna al cambio lingua. */
@@ -74,6 +81,7 @@ object S {
 
     // ------------------------------------------------------------------ avvisi
     val toastUnreachable = L("Display offline", "Display offline", "Displayen är offline", "Ecran offline")
+    val needsDisplay = L("Serve il display collegato", "Needs a connected display", "Kräver en ansluten display", "Necesită ecranul conectat")
     val toastSavedLater = L("In coda", "Queued", "I kö", "În așteptare")
     val toastSynced = L("Inviato", "Sent", "Skickat", "Trimis")
     val displayFound = L("Display trovato: %s", "Display found: %s", "Display hittad: %s", "Ecran găsit: %s")
@@ -98,6 +106,17 @@ object S {
     val vSl = L("Trasporti SL", "SL transit", "SL-trafik", "Transport SL")
     val vTicker = L("Ticker EUR/SEK", "EUR/SEK ticker", "EUR/SEK-ticker", "Ticker EUR/SEK")
     val vStats = L("Statistiche cielo", "Sky stats", "Himmelsstatistik", "Statistici cer")
+    // etichette brevi, usate solo nella barra in alto
+    val shortRadar = L("Radar voli", "Overhead radar", "Radar ovanför", "Radar deasupra")
+    val shortMap = L("Mini-radar", "Mini-radar", "Miniradar", "Mini-radar")
+    val shortCats = L("Gatti", "Cozy cats", "Mysiga katter", "Pisici")
+    val shortEscalator = L("Scala mobile", "Escalator", "Rulltrappa", "Scară rulantă")
+    val shortJelly = L("Meduse", "Jellyfish", "Maneter", "Meduze")
+    val shortFire = L("Camino", "Fireplace", "Brasa", "Șemineu")
+    val shortLava = L("Lampada lava", "Lava lamp", "Lavalampa", "Lampă cu lavă")
+    val shortAurora = L("Aurora", "Aurora", "Norrsken", "Aurora")
+    val shortSnow = L("Lampione", "Snowy lamp", "Snölykta", "Felinar")
+    val shortClouds = L("Nuvole", "Clouds", "Molnen", "Nori")
     val vAmbient = L("Ambient", "Ambient", "Ambient", "Ambient")
     val vPixel = L("Pixel art", "Pixel art", "Pixelkonst", "Pixel art")
     val vMessage = L("Messaggio", "Message", "Meddelande", "Mesaj")
@@ -105,7 +124,7 @@ object S {
 
     // ------------------------------------------------------------------- radar
     val skyToday = L("Cielo oggi", "Sky today", "Himlen idag", "Cerul azi")
-    val nFlights = L("%d voli", "%d flights", "%d flyg", "%d zboruri")
+    val nFlights = L("%s voli", "%s flights", "%s flyg", "%s zboruri")
     val lowest = L("Più basso", "Lowest", "Lägst", "Cel mai jos")
     val radarTitle = L("Radar in diretta", "Live overhead radar", "Liveradar ovanför", "Radar live deasupra")
     val kmRadius = L("raggio %d km", "%d km radius", "%d km radie", "rază %d km")
@@ -123,9 +142,9 @@ object S {
     val statClosest = L("Più vicino", "Closest", "Närmast", "Cel mai apropiat")
     val privateFlight = L("Privato", "Private", "Privat", "Privat")
     val watchTitle = L("Segui un volo", "Follow a flight", "Följ ett flyg", "Urmărește un zbor")
-    val callsignHint = L("Volo es. SK1420 o SAS1420", "Flight e.g. SK1420 or SAS1420", "Flyg t.ex. SK1420 eller SAS1420", "Zbor ex. SK1420 sau SAS1420")
+    val callsignHint = L("es. SK1420", "e.g. SK1420", "t.ex. SK1420", "ex. SK1420")
     val radiusKm = L("Raggio: %d km", "Radius: %d km", "Radie: %d km", "Rază: %d km")
-    val altitudeRange = L("Quota: %,d – %,d ft", "Altitude: %,d – %,d ft", "Höjd: %,d – %,d ft", "Altitudine: %,d – %,d ft")
+    val altitudeRange = L("Quota: %s – %s ft", "Altitude: %s – %s ft", "Höjd: %s – %s ft", "Altitudine: %s – %s ft")
     val whichPlane = L("Quale aereo mostrare", "Which aircraft to show", "Vilket flygplan som visas", "Ce avion se afișează")
     val prioNearest = L("Più vicino", "Nearest", "Närmast", "Cel mai apropiat")
     val prioLowest = L("Più basso", "Lowest", "Lägst", "Cel mai jos")
@@ -192,7 +211,7 @@ object S {
     val slTitle = L("Trasporti SL", "SL public transit", "SL kollektivtrafik", "Transport public SL")
     val noDepartures = L("Nessuna partenza", "No departures", "Inga avgångar", "Nicio plecare")
     val changeStop = L("Cambia fermata", "Change stop", "Byt hållplats", "Schimbă stația")
-    val searchStation = L("Cerca stazione (es. Sundbyberg)", "Search station (e.g. Sundbyberg)", "Sök hållplats (t.ex. Sundbyberg)", "Caută stația (ex. Sundbyberg)")
+    val searchStation = L("Cerca stazione", "Search station", "Sök hållplats", "Caută stația")
     val slSearchFailed = L("Ricerca SL non riuscita", "SL search failed", "SL-sökningen misslyckades", "Căutarea SL a eșuat")
     val stopSet = L("Fermata: %s", "Stop: %s", "Hållplats: %s", "Stația: %s")
     val spotifyLink = L("Collega Spotify", "Link Spotify", "Anslut Spotify", "Conectează Spotify")
@@ -225,21 +244,22 @@ object S {
     val fxLava = L("Lampada lava", "Thermal lava lamp", "Lavalampa", "Lampă cu lavă")
     val fxAurora = L("Aurora boreale", "Aurora borealis", "Norrsken", "Aurora boreală")
     val fxRipples = L("Gocce d'acqua", "Water ripples", "Vattenringar", "Valuri de apă")
-    val fxNebula = L("Nebulosa cosmica", "Cosmic nebula", "Kosmisk nebulosa", "Nebuloasă cosmică")
-    val fxMatrix = L("Pioggia Matrix", "Matrix rain", "Matrix-regn", "Ploaie Matrix")
+    val fxSnow = L("Lampione nella neve", "Snowy lamp", "Lykta i snön", "Felinar în zăpadă")
+    val fxFireflies = L("Lucciole", "Fireflies", "Eldflugor", "Licurici")
+    val fxClouds = L("Sopra le nuvole", "Above the clouds", "Ovan molnen", "Deasupra norilor")
     val fxPlasma = L("Onda plasma", "Plasma wave", "Plasmavåg", "Undă de plasmă")
-    val fxStarfield = L("Volo tra le stelle", "Warp starfield", "Stjärnfärd", "Zbor printre stele")
     val lavaAmber = L("Ambra", "Amber", "Bärnsten", "Chihlimbar")
     val lavaCyan = L("Ciano", "Cyan", "Cyan", "Cyan")
     val lavaViolet = L("Viola", "Violet", "Violett", "Violet")
     val lavaAcid = L("Acido", "Acid", "Syra", "Acid")
     val arcadeTitle = L("Sala giochi", "Retro arcade", "Retroarkad", "Jocuri retro")
-    val flapRestart = L("FLAP /\nRESTART", "FLAP /\nRESTART", "FLAP /\nOMSTART", "FLAP /\nRESTART")
+    val flap = L("FLAP", "FLAP", "FLAP", "FLAP")
+    val restart = L("RESTART", "RESTART", "OMSTART", "RESTART")
 
     // ------------------------------------------------------------ impostazioni
     val connection = L("Connessione", "Connection", "Anslutning", "Conexiune")
-    val roomLight = L("Luce stanza: %.0f lux", "Room light: %.0f lux", "Rumsljus: %.0f lux", "Lumină în cameră: %.0f lux")
-    val ipHint = L("IP del display (es. 192.168.1.50)", "Display IP (e.g. 192.168.1.50)", "Displayens IP (t.ex. 192.168.1.50)", "IP-ul ecranului (ex. 192.168.1.50)")
+    val roomLight = L("Luce stanza: %s lux", "Room light: %s lux", "Rumsljus: %s lux", "Lumină în cameră: %s lux")
+    val ipHint = L("es. 192.168.1.50", "e.g. 192.168.1.50", "t.ex. 192.168.1.50", "ex. 192.168.1.50")
     val searchNetwork = L("Cerca il display nella rete", "Find the display on the network", "Sök displayen i nätverket", "Caută ecranul în rețea")
     val rotationTitle = L("Viste in rotazione automatica", "Views in auto-rotation", "Vyer i automatisk rotation", "Vederi în rotație automată")
     val autoRotation = L("Rotazione automatica", "Auto-rotation", "Automatisk rotation", "Rotație automată")
@@ -247,7 +267,6 @@ object S {
     val displaySensors = L("Display e sensori", "Display & sensors", "Display & sensorer", "Ecran și senzori")
     val nightThreshold = L("Buio sotto", "Dark below", "Mörkt under", "Întuneric sub")
     val inTheDark = L("Di notte", "At night", "På natten", "Noaptea")
-    val dimRed = L("Rosso tenue", "Dim red", "Dämpat rött", "Roșu slab")
     val turnsOff = L("Si spegne", "Turns off", "Stängas av", "Se stinge")
     val normal = L("Normale", "Normal", "Normal", "Normal")
     val autoRotate = L("Auto-rotazione 180°", "Auto-flip 180°", "Automatisk vändning 180°", "Rotire automată 180°")
@@ -273,6 +292,8 @@ object S {
     val openSwedavia = L("Apri il portale Swedavia", "Open the Swedavia portal", "Öppna Swedavia-portalen", "Deschide portalul Swedavia")
     val keySaved = L("Chiave salvata", "Key saved", "Nyckel sparad", "Cheie salvată")
     val fwVersion = L("Versione sul display: %s", "Version on the display: %s", "Version på displayen: %s", "Versiunea de pe ecran: %s")
+    val appVersion = L("Versione app: %s", "App version: %s", "Appversion: %s", "Versiunea aplicației: %s")
+    val offline = L("Offline", "Offline", "Offline", "Offline")
     val openReleases = L("Apri Releases su GitHub", "Open Releases on GitHub", "Öppna Releases på GitHub", "Deschide Releases pe GitHub")
     val uploading = L("Caricamento…", "Uploading…", "Laddar upp…", "Se încarcă…")
     val uploadFw = L("Carica firmware .bin", "Upload firmware .bin", "Ladda upp firmware .bin", "Încarcă firmware .bin")
@@ -307,7 +328,7 @@ object S {
     val displayName = L("Nome del display", "Display name", "Displayens namn", "Numele ecranului")
     val arcadeIdle = L("Chiudi senza input dopo", "Close when idle after", "Stäng vid inaktivitet efter", "Închide fără comenzi după")
     val system = L("Sistema", "System", "System", "Sistem")
-    val freeMemory = L("Memoria libera: %d KB (min %d)", "Free memory: %d KB (min %d)", "Ledigt minne: %d KB (min %d)", "Memorie liberă: %d KB (min %d)")
+    val freeMemory = L("Memoria libera: %s KB (min %s)", "Free memory: %s KB (min %s)", "Ledigt minne: %s KB (min %s)", "Memorie liberă: %s KB (min %s)")
     val lastRestart = L("Ultimo riavvio: %s", "Last restart: %s", "Senaste omstart: %s", "Ultima repornire: %s")
     val rstPower = L("accensione", "power on", "påslagning", "pornire")
     val rstSoftware = L("comando", "command", "kommando", "comandă")

@@ -17,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,15 +54,12 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val dot = when (conn) { Conn.ONLINE -> C.Green; Conn.CLOUD -> C.Violet; else -> C.Amber }
-            Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+            // il pallino dice già se è in onda (verde, viola dal cloud) o in anteprima (ambra): niente prefisso, così il nome entra intero
+            val status = if (linked) S.onScreen.t else S.previewLabel.t
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dot).semantics { contentDescription = status })
             Spacer(Modifier.width(6.dp))
-            val label = viewName(st.shown, st.fx)
             MonoText(
-                when (conn) {
-                    Conn.ONLINE -> "${S.onScreen.t}: $label"
-                    Conn.CLOUD -> "☁ ${S.onScreen.t}: $label"
-                    else -> "${S.previewLabel.t}: $label"
-                }.uppercase(),
+                ((if (conn == Conn.CLOUD) "☁ " else "") + viewShort(st.shown, st.fx)).uppercase(),
                 C.Text, 11, FontWeight.Bold, Modifier.weight(1f),
             )
             if (st.shown == "snake" || st.shown == "flappy") {
@@ -124,7 +123,7 @@ fun Header(vm: BoardVm, fullscreen: Boolean, onSetup: () -> Unit) {
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
                 MonoText("${bri.toInt()}%", C.Sub, 10, modifier = Modifier.width(32.dp))
-                Chip("COCKPIT NIGHT", st.night, C.Red) { vm.cmd("night", "on" to !st.nightForced) }
+                Chip(S.cockpitNight.t.uppercase(), st.night, C.Red) { vm.cmd("night", "on" to !st.nightForced) }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                 Field(quick, { quick = it.take(160) }, S.quickPlaceholder.t, Modifier.weight(1f).heightIn(min = 48.dp))

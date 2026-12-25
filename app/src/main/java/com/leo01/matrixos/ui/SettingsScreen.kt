@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.leo01.matrixos.BuildConfig
 import com.leo01.matrixos.data.BoardVm
 import com.leo01.matrixos.data.Conn
 import com.leo01.matrixos.data.CloudCfg
@@ -130,7 +131,7 @@ fun SettingsScreen(vm: BoardVm) {
                 },
                 if (conn == Conn.ONLINE || conn == Conn.CLOUD) C.Green else C.Amber, 11, maxLines = 2,
             )
-            if (st.lux >= 0) MonoText(S.roomLight.t.format(st.lux), C.Sub, 11)
+            if (st.lux >= 0) MonoText(S.roomLight.t.format(I18n.num(Math.round(st.lux).toInt())), C.Sub, 11)
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Field(host, { host = it }, S.ipHint.t, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
@@ -144,7 +145,7 @@ fun SettingsScreen(vm: BoardVm) {
         Section("Spotify", badge = { SpotifyPill(st.spState) }) {
             var setup by rememberSaveable { mutableStateOf(false) }
             val linked = st.spState != "unconfigured" || cfg.optBoolean("spotifyLinked")
-            TextButton({ setup = !setup }) { Text(if (linked) S.spotifyRelink.t else S.spotifyLink.t, color = C.Green) }
+            LinkPill(if (linked) S.spotifyRelink.t else S.spotifyLink.t, C.Green) { setup = !setup }
             if (setup) SpotifySetup(vm)
             SectionLabel(S.spWhenPlaying.t)
             val alt = cfg.optString("spotifyPriorityMode", "sticky") == "alternate"
@@ -174,8 +175,8 @@ fun SettingsScreen(vm: BoardVm) {
             SwitchRow(S.alertRare.t, checked = cfg.optBoolean("alertRare", true)) { save("alertRare", it) }
             SwitchRow(S.alertFav.t, checked = cfg.optBoolean("alertFav", true)) { save("alertFav", it) }
             ListField(S.favFlights.t, "favFlights", cfg.optString("favFlights"), "SK1420, SAS1420, DY4312", vm)
-            ListField(S.favAirlines.t, "favAirlines", cfg.optString("favAirlines", Fw.AIRLINES), "SK, DY, AY / SAS, NOZ", vm)
-            ListField(S.rareTypes.t, "rareTypes", cfg.optString("rareTypes", Fw.RARE), "A359, B77W, A388", vm)
+            ListField(S.favAirlines.t, "favAirlines", cfg.optString("favAirlines", Fw.AIRLINES), "SK, DY, AY", vm)
+            ListField(S.rareTypes.t, "rareTypes", cfg.optString("rareTypes", Fw.RARE), "A359, B77W, A388", vm, lines = 2)
             var topic by remember(cfg) { mutableStateOf(cfg.optString("ntfyTopic")) }
             SectionLabel("ntfy")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -198,14 +199,14 @@ fun SettingsScreen(vm: BoardVm) {
             SectionLabel(S.inTheDark.t)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val nm = cfg.optString("nightMode", "red")
-                Chip(S.dimRed.t, nm == "red", C.Red) { save("nightMode", "red") }
+                Chip(S.cockpitNight.t, nm == "red", C.Red) { save("nightMode", "red") }
                 Chip(S.turnsOff.t, nm == "off", C.Red) { save("nightMode", "off") }
                 Chip(S.normal.t, nm == "none") { save("nightMode", "none") }
             }
             SwitchRow(S.nightNoFlights.t, checked = cfg.optBoolean("nightSuppressFlights", true)) { save("nightSuppressFlights", it) }
             Sep()
             SwitchRow(S.autoDim.t, checked = cfg.optBoolean("autoDim", true)) { save("autoDim", it) }
-            CfgSlider(vm, S.nightThreshold.t, "nightLux", 3, 0, 1000, C.Red, curve = 3.0, unit = { "$it lux" })
+            CfgSlider(vm, S.nightThreshold.t, "nightLux", 3, 0, 1000, C.Red, curve = 3.0, unit = { "${I18n.num(it)} lux" })
             Sep()
             SectionLabel(S.timeZone.t)
             val tz = cfg.optString("tz", Fw.TZ)
@@ -254,15 +255,15 @@ fun SettingsScreen(vm: BoardVm) {
         }
 
         Section(S.airportsTitle.t) {
-            ListField(S.metarCodes.t, "metarIds", cfg.optString("metarIds", "ESSA,ESSB"), "ESSA,ESSB", vm)
+            ListField(S.metarCodes.t, "metarIds", cfg.optString("metarIds", "ESSA,ESSB"), "ESSA, ESSB", vm)
             MonoText(S.fidsBoard.t, C.Sub, 11, modifier = Modifier.padding(top = 8.dp))
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("ARN", "BMA", "GOT", "MMX").forEach { a -> Chip(a, cfg.optString("fidsAirport", "ARN") == a) { save("fidsAirport", a) } }
             }
             var key by remember { mutableStateOf("") }
-            TextButton({ uri.openUri("https://apideveloper.swedavia.se/") }) { Text(S.openSwedavia.t, color = C.Cyan) }
+            LinkPill(S.openSwedavia.t) { uri.openUri("https://apideveloper.swedavia.se/") }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Field(key, { key = it.trim() }, if (cfg.optBoolean("hasSwedaviaKey")) S.keySaved.t + " ✓" else "Subscription key", Modifier.weight(1f))
+                Field(key, { key = it.trim() }, if (hasSwedaviaKey(cfg)) S.keySaved.t + " ✓" else "Subscription key", Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 SmallBtn(S.save.t.uppercase()) { if (key.isNotBlank()) { vm.saveConfig(JSONObject().put("swedaviaKey", key).put("hasSwedaviaKey", true), S.keySaved.now()); key = "" } }
             }
@@ -272,11 +273,13 @@ fun SettingsScreen(vm: BoardVm) {
 
         // ---------------------------------------------------- sistema
         Section(S.system.t) {
-            MonoText(S.fwVersion.t.format(st.fw.ifBlank { "?" }), C.Sub, 11)
-            if (st.freeHeap > 0) MonoText(S.freeMemory.t.format(st.freeHeap / 1024, st.minFreeHeap / 1024), C.Sub, 11)
+            val linked = conn == Conn.ONLINE || conn == Conn.CLOUD
+            MonoText(S.fwVersion.t.format(if (linked) st.fw.ifBlank { "…" } else S.offline.t), C.Sub, 11)
+            MonoText(S.appVersion.t.format("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"), C.Sub, 11)
+            if (st.freeHeap > 0) MonoText(S.freeMemory.t.format(I18n.num(st.freeHeap / 1024), I18n.num(st.minFreeHeap / 1024)), C.Sub, 11)
             if (st.resetReason.isNotBlank()) MonoText(S.lastRestart.t.format(resetName(st.resetReason)), C.Sub, 11)
             if (conn == Conn.ONLINE && st.rssi != 0) MonoText("Wi-Fi: ${st.rssi} dBm", C.Sub, 11)
-            TextButton({ uri.openUri("https://github.com/123Simone123/GestionaleLego/releases") }) { Text(S.openReleases.t, color = C.Cyan) }
+            LinkPill(S.openReleases.t) { uri.openUri("https://github.com/123Simone123/GestionaleLego/releases") }
             var busy by remember { mutableStateOf(false) }
             val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
                 if (u != null) {
@@ -288,17 +291,18 @@ fun SettingsScreen(vm: BoardVm) {
                     }
                 }
             }
-            BigBtn(if (busy) S.uploading.t.uppercase() else S.uploadFw.t.uppercase(), enabled = !busy && conn == Conn.ONLINE) { pick.launch(arrayOf("*/*")) }
+            val online = conn == Conn.ONLINE
+            BigBtn(if (busy) S.uploading.t.uppercase() else S.uploadFw.t.uppercase(), enabled = !busy && online) { pick.launch(arrayOf("*/*")) }
             Spacer(Modifier.height(8.dp))
             var ask by remember { mutableStateOf(false) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallBtn(S.reboot.t.uppercase(), C.Amber) { vm.cmd("reboot") }
-                SmallBtn(S.wifiSetupMode.t.uppercase(), C.Red) { vm.cmd("setup") }
-                SmallBtn(S.resetDefaults.t.uppercase(), C.Red) { ask = true }
+                SmallBtn(S.reboot.t.uppercase(), C.Amber, enabled = online) { vm.cmd("reboot") }
+                SmallBtn(S.wifiSetupMode.t.uppercase(), C.Red, enabled = online) { vm.cmd("setup") }
+                SmallBtn(S.resetDefaults.t.uppercase(), C.Red, enabled = online) { ask = true }
             }
             if (ask) AlertDialog(
                 onDismissRequest = { ask = false },
-                confirmButton = { TextButton({ ask = false; vm.saveConfig(Fw.settings(), S.resetDone.now()) }) { Text(S.resetDefaults.t, color = C.Red) } },
+                confirmButton = { TextButton({ ask = false; vm.resetDefaults() }) { Text(S.resetDefaults.t, color = C.Red) } },
                 dismissButton = { TextButton({ ask = false }) { Text(S.cancel.t) } },
                 title = { Text(S.resetAsk.t, fontSize = 16.sp) },
                 containerColor = C.Card,
@@ -318,20 +322,23 @@ private fun resetName(r: String) = when (r) {
 }
 
 @Composable
-private fun ListField(label: String, key: String, value: String, ph: String, vm: BoardVm) {
-    var v by remember(value) { mutableStateOf(value) }
+private fun ListField(label: String, key: String, value: String, ph: String, vm: BoardVm, lines: Int = 1) {
+    // a schermo sempre "AAA, BBB"; al display si manda compatto e il firmware accetta entrambe le forme
+    fun tokens(s: String) = s.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
+    fun pretty(s: String) = tokens(s).joinToString(", ")
+    var v by remember(value) { mutableStateOf(pretty(value)) }
     MonoText(label, C.Sub, 11, modifier = Modifier.padding(top = 8.dp))
     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Field(v, { v = it.uppercase() }, ph, Modifier.weight(1f))
+        Field(v, { v = it.uppercase().replace("\n", "") }, ph, Modifier.weight(1f), singleLine = lines == 1, maxLines = lines)
         Spacer(Modifier.width(8.dp))
         SmallBtn(S.save.t.uppercase()) {
             // numeri volo commerciali e codici IATA vengono convertiti in ICAO (SK1420 -> SAS1420, SK -> SAS)
             val clean = when (key) {
                 "favFlights" -> FlightCodes.flightList(v)
                 "favAirlines" -> FlightCodes.airlineList(v)
-                else -> v.replace(" ", "")
+                else -> tokens(v).joinToString(",") { it.replace(" ", "") }
             }
-            v = clean
+            v = pretty(clean)
             vm.saveConfig(JSONObject().put(key, clean), S.saved.now())
         }
     }
@@ -484,7 +491,7 @@ private fun CloudSection(vm: BoardVm) {
         }
         MonoText(status, if (conn == Conn.CLOUD) C.Green else if (link) C.Amber else C.Sub, 11, maxLines = 3, modifier = Modifier.padding(top = 6.dp))
         if (cfg.optBoolean("mqttConnected")) MonoText("● " + S.cloudBoardOk.t, C.Green, 11, maxLines = 2)
-        TextButton({ uri.openUri("https://www.emqx.com/en/cloud/serverless-mqtt") }) { Text(S.openEmqx.t, color = C.Cyan) }
+        LinkPill(S.openEmqx.t) { uri.openUri("https://www.emqx.com/en/cloud/serverless-mqtt") }
         SwitchRow(S.cloudEnable.t, "", on) { on = it }
         Field(host, { host = it.trim() }, "xxxxxx.ala.eu-central-1.emqxsl.com", Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))

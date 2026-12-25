@@ -13,7 +13,7 @@ Flight tracker e display LED smart 64×32 con **Adafruit MatrixPortal S3** + app
 | Radar & Voli | Radar "sopra la testa", mini-radar tattico, Flight Watch, FIDS Arlanda/Bromma (split-flap), METAR ESSA/ESSB, statistiche "cielo sopra casa", geofence/quote/priorità, "usa la mia posizione" |
 | Messaggi & Arte | Messaggi (marquee, fisso, plane banner, cuore pulsante, ATC ticker) con colore, durata e programmazione; preset 1-tap; editor pixel art 64×32 live, import da foto, galleria |
 | Tempo & Trasporti | SL in tempo reale (ricerca fermata), Spotify Now Playing con copertina 32×32 e comandi, orologio + meteo animato, countdown, Pomodoro/timer, ticker EUR/SEK |
-| Ambient & Giochi | 12 screensaver (gatti sul cuscino, abbraccio sulla scala mobile, carpe koi, meduse bioluminescenti, camino, lava lamp con 4 palette, aurora, ripples e nebula interattive, matrix, plasma, warp) e giochi Snake / Flappy Plane con D-pad |
+| Ambient & Giochi | 12 screensaver (gatti alla finestra, abbraccio sulla scala mobile, carpe koi, meduse bioluminescenti, camino, lava lamp con 4 palette, aurora, ripples, lampione nella neve, lucciole, sopra le nuvole, plasma) e giochi Snake / Flappy Plane con D-pad |
 
 In alto c'è sempre l'**anteprima live** del pannello (stream dei pixel via WebSocket, 10 fps); il riquadro si apre per luminosità, Cockpit Night e messaggio rapido. Senza display collegato l'app fa da **display virtuale**: screensaver, radar (traffico reale da airplanes.live), messaggi, pixel art e giochi girano nell'anteprima, e le impostazioni cambiate offline arrivano al display appena si collega.
 

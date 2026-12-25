@@ -225,7 +225,16 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
         send(o)
     }
 
+    /** Vero solo con il display sulla rete di casa: la stessa condizione che abilita il caricamento del firmware. */
+    private fun criticalAllowed(): Boolean {
+        if (conn.value == Conn.ONLINE) return true
+        toast.value = S.needsDisplay.now()
+        return false
+    }
+
     fun send(o: JSONObject) {
+        // riavvio, setup Wi-Fi e reset: mai in coda e mai all'anteprima, da qualunque punto partano
+        if (o.optString("cmd") in CRITICAL && !criticalAllowed()) return
         val s = o.toString()
         when (conn.value) {
             Conn.ONLINE -> {
@@ -317,6 +326,25 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
                 else queuePending(patch)
             }
             else -> queuePending(patch)
+        }
+    }
+
+    /** Ripristino delle impostazioni: parte solo col display collegato e, se non arriva, non resta in coda. */
+    fun resetDefaults() {
+        if (!criticalAllowed()) return
+        val patch = Fw.settings()
+        val h = host.value
+        viewModelScope.launch {
+            val code = withContext(Dispatchers.IO) {
+                try { http.newCall(Request.Builder().url("http://$h/api/config").post(patch.toString().toRequestBody(JSON)).build()).execute().use { it.code } } catch (_: Exception) { -1 }
+            }
+            if (code !in 200..299) { toast.value = if (code < 0) S.toastUnreachable.now() else S.errorCode.now().format(code); return@launch }
+            patch.keys().forEach { pendingCfg.remove(it) }   // vecchie modifiche in attesa: il reset le supera
+            prefs.edit().putString("pendingCfg", pendingCfg.toString()).apply()
+            val merged = JSONObject(config.value.toString())
+            patch.keys().forEach { merged.put(it, patch.get(it)) }
+            setConfig(merged)
+            toast.value = S.resetDone.now()
         }
     }
 
@@ -474,8 +502,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             delay(12000)
             if (discovering.value) {
-                stop()
-                if (conn.value != Conn.ONLINE) toast.value = S.displayNotFound.now()
+                stop()   // "display non trovato" lo dice la fascia fissa in basso
             }
         }
     }
@@ -515,7 +542,7 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
     init {
         createChannel()
         syncSimFromConfig()
-        sim.fxName = config.value.optString("fx", Fw.FX)  // stessa scena di partenza del display
+        sim.fxName = Fw.fxName(config.value.optString("fx", Fw.FX))  // stessa scena di partenza del display
         start()
         startSim()
         if (host.value.isBlank()) discover()
@@ -523,5 +550,6 @@ class BoardVm(app: Application) : AndroidViewModel(app) {
 
     companion object {
         val JSON = "application/json".toMediaType()
+        private val CRITICAL = setOf("reboot", "restart", "setup", "wifi_setup", "factory_reset", "reset_defaults")
     }
 }

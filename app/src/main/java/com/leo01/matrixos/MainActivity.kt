@@ -8,16 +8,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -30,18 +25,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.leo01.matrixos.data.BoardVm
+import com.leo01.matrixos.data.Conn
 import com.leo01.matrixos.data.SpotifyAuth
 import com.leo01.matrixos.i18n.I18n
 import com.leo01.matrixos.i18n.Lang
 import com.leo01.matrixos.i18n.S
 import com.leo01.matrixos.ui.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
@@ -85,15 +82,24 @@ fun App(vm: BoardVm = viewModel()) {
     var screen by rememberSaveable { mutableStateOf("main") }
     var menu by remember { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
-    val toast by vm.toast.collectAsStateWithLifecycle()
     var notice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(toast) {
-        val t = toast ?: return@LaunchedEffect
-        vm.toast.value = null
-        notice = t
-        delay(2600)
-        if (notice == t) notice = null
+    // Un solo avviso alla volta. Il conto alla rovescia NON dipende dal valore di vm.toast: prima, azzerandolo,
+    // l'effetto si riavviava e annullava da sé il proprio timer, così l'avviso restava a schermo per sempre.
+    LaunchedEffect(Unit) {
+        vm.toast.filterNotNull().collectLatest { t ->
+            vm.toast.value = null
+            notice = t
+            delay(if (t == S.toastSavedLater.now()) 1900 else 2600)
+            notice = null
+        }
     }
+    val conn by vm.conn.collectAsStateWithLifecycle()
+    val linked = conn == Conn.ONLINE || conn == Conn.CLOUD
+    val searching by vm.discovering.collectAsStateWithLifecycle()
+    val host by vm.host.collectAsStateWithLifecycle()
+    // all'avvio si lasciano 3 s al collegamento prima di dire che il display non c'è
+    var offline by remember { mutableStateOf(false) }
+    LaunchedEffect(linked) { offline = false; if (!linked) { delay(3000); offline = true } }
     // ritorno dal browser dopo il login Spotify
     val spReturn by SpotifyAuth.pending.collectAsStateWithLifecycle()
     LaunchedEffect(spReturn) {
@@ -110,7 +116,7 @@ fun App(vm: BoardVm = viewModel()) {
     }
     BackHandler(screen != "main" || fullscreen) { if (fullscreen) fullscreen = false else screen = "main" }
 
-    Scaffold(
+    CompositionLocalProvider(LocalLinked provides linked) { Scaffold(
         containerColor = C.Bg,
         topBar = {
             TopAppBar(
@@ -148,7 +154,12 @@ fun App(vm: BoardVm = viewModel()) {
             )
         },
         bottomBar = {
-            if (screen == "main" && !fullscreen) NavigationBar(containerColor = C.Panel, tonalElevation = 0.dp) {
+            val nav = screen == "main" && !fullscreen
+            val status = if (!offline) null else if (searching) S.searching.t else if (host.isBlank()) S.displayNotFound.t else S.toastUnreachable.t
+            // vuota quando non serve: così lo Scaffold tiene da sé il margine di sistema
+            if (nav || notice != null || status != null) Column(Modifier.background(C.Panel)) {
+            StatusStrip(notice, status, if (nav) Modifier else Modifier.navigationBarsPadding()) { screen = "setup" }
+            if (nav) NavigationBar(containerColor = C.Panel, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     val icon = when (t) {
                         Tab.RADAR -> Icons.Default.Flight
@@ -166,6 +177,7 @@ fun App(vm: BoardVm = viewModel()) {
                         ),
                     )
                 }
+            }
             }
         },
     ) { pad ->
@@ -190,19 +202,25 @@ fun App(vm: BoardVm = viewModel()) {
                     }
                 }
             }
-            // avviso in-app (sostituisce i Toast di sistema, niente ombra residua)
-            AnimatedVisibility(
-                visible = notice != null,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-            ) {
-                Text(
-                    notice ?: "", color = C.Text, fontSize = 13.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(C.Card2).border(1.dp, C.Border, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            }
         }
+    } }
+}
+
+/**
+ * Fascia sottile con spazio proprio nel layout: non copre mai schede e pulsanti.
+ * Mostra l'ultimo avviso finché dura, altrimenti lo stato del display quando non è collegato.
+ */
+@Composable
+private fun StatusStrip(notice: String?, offline: String?, modifier: Modifier, onOffline: () -> Unit) {
+    val text = notice ?: offline ?: return
+    val tint = if (notice != null) C.Text else C.Amber
+    Row(
+        Modifier.fillMaxWidth().background(C.Card2).clickable(enabled = notice == null, onClick = onOffline)
+            .then(modifier).heightIn(min = 42.dp).padding(horizontal = 14.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (notice != null) C.Cyan else C.Amber))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = tint, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2)
     }
 }
