@@ -43,6 +43,29 @@ class Composer(
         return Suggestion(bestBox, bestScore, frameScore)
     }
 
+    /**
+     * Modalità ✦: cerca un dettaglio da fotografare (ritaglio stretto, dal 50% al 20% del quadro),
+     * da raggiungere poi zoomando.
+     */
+    fun detail(map: SaliencyMap, subjects: List<Subject>): Box? {
+        if (map.energy < minEnergy && subjects.isEmpty()) return null
+        val ctx = Ctx(map, subjects)
+        if (ctx.total < 1e-3f) return null
+        var best: Box? = null
+        var bestScore = -Float.MAX_VALUE
+        for (s in floatArrayOf(0.5f, 0.42f, 0.35f, 0.29f, 0.24f, 0.2f)) {
+            val n = maxOf(1, ((1f - s) / 0.03f).roundToInt())
+            for (iy in 0..n) for (ix in 0..n) {
+                val l = (1f - s) * ix / n
+                val t = (1f - s) * iy / n
+                val b = Box(l, t, l + s, t + s)
+                val sc = ctx.detailScore(b)
+                if (sc > bestScore) { bestScore = sc; best = b }
+            }
+        }
+        return best
+    }
+
     /** Punteggio di un ritaglio qualsiasi sulla scena attuale (serve per la stabilità). */
     fun scoreOf(map: SaliencyMap, subjects: List<Subject>, box: Box): Float = Ctx(map, subjects).score(box)
 
@@ -143,6 +166,41 @@ class Composer(
         }
 
         private fun g(d: Float, sigma: Float) = exp(-(d * d) / (2f * sigma * sigma))
+
+        fun detailScore(c: Box): Float {
+            val x0 = (c.l * w).roundToInt().coerceIn(0, w - 1)
+            val y0 = (c.t * h).roundToInt().coerceIn(0, h - 1)
+            val x1 = (c.r * w).roundToInt().coerceIn(x0 + 1, w)
+            val y1 = (c.b * h).roundToInt().coerceIn(y0 + 1, h)
+            val inside = sum(ii, x0, y0, x1, y1)
+            if (inside < 1e-4f) return -1f
+            val conc = (((inside / c.area) / total) / 5f).coerceAtMost(1f)
+            val (px, py) = anchor?.takeIf { (ax, ay) -> ax in c.l..c.r && ay in c.t..c.b } ?: run {
+                ((sum(ix, x0, y0, x1, y1) / inside + 0.5f) / w) to ((sum(iy, x0, y0, x1, y1) / inside + 0.5f) / h)
+            }
+            val u = (px - c.l) / c.w
+            val v = (py - c.t) / c.h
+            val third = 1f / 3f
+            val thirds = max(g(u - third, 0.08f), g(u - 2 * third, 0.08f)) * max(g(v - third, 0.08f), g(v - 2 * third, 0.08f))
+            val pl = max(thirds, 0.9f * g(hypot(u - 0.5f, v - 0.5f), 0.08f))
+            val bw = max(1, ((x1 - x0) * 0.1f).roundToInt())
+            val bh = max(1, ((y1 - y0) * 0.1f).roundToInt())
+            val cells = ((x1 - x0) * (y1 - y0)).toFloat()
+            var bp = 0f
+            if (x1 - x0 > 2 * bw && y1 - y0 > 2 * bh) {
+                val inner = sum(ii, x0 + bw, y0 + bh, x1 - bw, y1 - bh)
+                val ic = ((x1 - x0 - 2 * bw) * (y1 - y0 - 2 * bh)).toFloat()
+                bp = (((inside - inner) / (cells - ic)) / (inside / cells + 1e-5f) - 0.8f).coerceIn(0f, 1f)
+            }
+            var cut = 0f
+            for (s in subjects) {
+                if (s.box.area <= 0f) continue
+                val ov = c.intersectArea(s.box) / s.box.area
+                // un volto va tenuto intero; un oggetto grande può essere un dettaglio
+                if (s.isFace && ov > 0.03f && ov < 0.97f) cut += 0.4f * min(ov, 1f - ov) * 2f
+            }
+            return 0.45f * conc + 0.35f * pl - 0.25f * bp + 0.05f * c.w - cut
+        }
 
         private fun placement(c: Box, u: Float, v: Float): Float {
             val third = 1f / 3f

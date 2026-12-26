@@ -20,6 +20,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.objects.ObjectDetection
 import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /** Quello che l'overlay deve mostrare per l'ultimo fotogramma analizzato. */
 data class FrameResult(
@@ -28,10 +29,36 @@ data class FrameResult(
     val score: Float?,
     val tooDark: Boolean,
     val tooBright: Boolean,
+    /** Scena piatta: niente da suggerire. */
+    val flat: Boolean = false,
+    /** Risposta a una ricerca ✦: il dettaglio da fotografare (null = niente di interessante). */
+    val scan: Box? = null,
+    val scanDone: Boolean = false,
 )
 
 /** Luminosità a bassa risoluzione, già raddrizzata, più le statistiche di esposizione. */
-class LumaGrid(val w: Int, val h: Int, val v: FloatArray, val exposure: Exposure)
+class LumaGrid(val w: Int, val h: Int, val v: FloatArray, val exposure: Exposure) {
+    fun flipped() = LumaGrid(w, h, FloatArray(w * h) { i -> v[(i / w) * w + (w - 1 - i % w)] }, exposure)
+
+    /** Solo la zona [r] (il formato scelto), come nuova griglia. */
+    fun crop(r: Box): LumaGrid {
+        if (r == Box.FULL) return this
+        val x0 = (r.l * w).roundToInt().coerceIn(0, w - 1)
+        val y0 = (r.t * h).roundToInt().coerceIn(0, h - 1)
+        val nw = (r.w * w).roundToInt().coerceIn(4, w - x0)
+        val nh = (r.h * h).roundToInt().coerceIn(4, h - y0)
+        return LumaGrid(nw, nh, FloatArray(nw * nh) { i -> v[(y0 + i / nw) * w + x0 + i % nw] }, exposure)
+    }
+}
+
+/** Porta un riquadro dalle coordinate dell'inquadratura intera a quelle della zona [r]. */
+fun Box.into(r: Box): Box? {
+    val b = Box(
+        ((l - r.l) / r.w).coerceIn(0f, 1f), ((t - r.t) / r.h).coerceIn(0f, 1f),
+        ((this.r - r.l) / r.w).coerceIn(0f, 1f), ((this.b - r.t) / r.h).coerceIn(0f, 1f),
+    )
+    return if (b.area > 0f) b else null
+}
 
 class FrameAnalyzer(private val onResult: (FrameResult) -> Unit) : ImageAnalysis.Analyzer {
 
@@ -52,6 +79,20 @@ class FrameAnalyzer(private val onResult: (FrameResult) -> Unit) : ImageAnalysis
     private val worker = Executors.newSingleThreadExecutor()
     private var lastRun = 0L
     @Volatile private var closed = false
+
+    /** Zona del formato scelto (3:4, 1:1, 9:16) dentro l'inquadratura. I risultati sono relativi a questa zona. */
+    @Volatile var region: Box = Box.FULL
+    /** Fotocamera frontale: l'anteprima è a specchio, quindi anche i risultati. */
+    @Volatile var mirror: Boolean = false
+    @Volatile private var resetRequested = false
+
+    @Volatile private var scanRequested = false
+
+    /** Dimentica il rettangolo attuale e ne cerca uno nuovo da zero. */
+    fun resetTarget() { resetRequested = true }
+
+    /** Pulsante ✦: al prossimo fotogramma cerca un dettaglio da fotografare. */
+    fun requestScan() { scanRequested = true }
 
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(proxy: ImageProxy) {
@@ -82,20 +123,34 @@ class FrameAnalyzer(private val onResult: (FrameResult) -> Unit) : ImageAnalysis
                 if (b.area in 0.004f..0.5f) subjects += Subject(b, 0.7f, false)
             }
             proxy.close()
-            if (!closed) onResult(compose(grid, subjects))
+            if (closed) return@addOnCompleteListener
+            val reg = region
+            val flip = mirror
+            val g = (if (flip) grid.flipped() else grid).crop(reg)
+            val subs = subjects.mapNotNull { s ->
+                val b = if (flip) Box(1f - s.box.r, s.box.t, 1f - s.box.l, s.box.b) else s.box
+                b.into(reg)?.let { s.copy(box = it) }
+            }
+            onResult(compose(g, subs))
         }
     }
 
     private fun compose(grid: LumaGrid, subjects: List<Subject>): FrameResult {
+        if (resetRequested) { tracker.reset(); resetRequested = false }
         val map = Saliency.compute(grid.v, grid.w, grid.h, subjects)
         val s = composer.best(map, subjects)
         val box = tracker.update(s) { composer.scoreOf(map, subjects, it) }
         val e = grid.exposure
+        val scanning = scanRequested
+        if (scanning) scanRequested = false
         return FrameResult(
             guidance = box?.let { Guidance.of(it) },
             score = s?.let { displayScore(it.frameScore, e) },
             tooDark = e.mean < 45f || e.clippedLow > 0.35f,
             tooBright = e.clippedHigh > 0.12f,
+            flat = s == null,
+            scan = if (scanning) composer.detail(map, subjects) else null,
+            scanDone = scanning,
         )
     }
 

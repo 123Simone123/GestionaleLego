@@ -78,3 +78,14 @@ class ComposerTest {
         assertTrue(r == a)
     }
 }
+
+class DetailTest {
+    @Test fun trovaIlSoggettoIsolato() {
+        val w = 36; val h = 48
+        val rnd = Random(3)
+        val l = FloatArray(w * h) { i -> if (i / w < 26) (150 + rnd.nextGaussian() * 2).toFloat() else (90 + rnd.nextGaussian() * 12).toFloat() }
+        for (y in 28 until 36) for (x in 6 until 11) l[y * w + x] = 40f
+        val b = Composer().detail(Saliency.compute(l, w, h, emptyList()), emptyList())!!
+        assertTrue("riquadro sul soggetto: $b", b.cx in 0.1f..0.4f && b.cy in 0.45f..0.8f && b.w <= 0.5f)
+    }
+}

@@ -5,141 +5,151 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
-import com.click.app.camera.FrameResult
 import com.click.app.camera.Motion
-import kotlin.math.hypot
-import kotlin.math.min
+import com.click.app.engine.Box
 
 val Good = Color(0xFF4ADE80)
-val Hint = Color(0xFFFFD54F)
+val Hint = Color(0xFFF2C94C)
 private val Shadow = Color.Black.copy(alpha = 0.45f)
 
+enum class Coach { IDLE, SCANNING, PROPOSED, LOCKED }
+
+/** Dove sta il riquadro del formato dentro l'anteprima, in pixel. */
+fun DrawScope.regionRect(region: Box) =
+    Rect(region.l * size.width, region.t * size.height, region.r * size.width, region.b * size.height)
+
+/** Da coordinate del formato (0..1) a pixel dell'anteprima. */
+fun Box.toPx(region: Box, w: Float, h: Float) = Rect(
+    (region.l + l * region.w) * w, (region.t + t * region.h) * h,
+    (region.l + r * region.w) * w, (region.t + b * region.h) * h,
+)
+
 /**
- * Disegna sopra l'anteprima: griglia dei terzi, rettangolo consigliato,
- * freccia verso cui girare il telefono, invito a zoomare e livella.
+ * Disegna sopra l'anteprima: zone fuori formato scurite, griglia dei terzi, livella
+ * e il riquadro ✦ con maniglia, mirino centrale e linea che li unisce.
  */
 @Composable
-fun GuideOverlay(result: FrameResult?, motion: Motion, showGrid: Boolean, modifier: Modifier = Modifier) {
-    val g = result?.guidance
-    val lastTarget = remember { RectHolder() }
-    if (g != null) lastTarget.rect = Rect(g.target.l, g.target.t, g.target.r, g.target.b)
-    val anim by animateRectAsState(lastTarget.rect, tween(140), label = "target")
+fun GuideOverlay(
+    motion: Motion,
+    showGrid: Boolean,
+    region: Box,
+    coach: Coach,
+    frame: Box?,
+    aligned: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val target = frame?.let { Rect(it.l, it.t, it.r, it.b) } ?: Rect(0.4f, 0.4f, 0.6f, 0.6f)
+    val anim by animateRectAsState(target, tween(if (coach == Coach.LOCKED) 60 else 0), label = "frame")
 
     Canvas(modifier) {
-        val w = size.width
-        val h = size.height
+        val rr = regionRect(region)
+        val mask = Color.Black.copy(alpha = 0.72f)
+        if (rr.top > 0f) {
+            drawRect(mask, Offset.Zero, Size(size.width, rr.top))
+            drawRect(mask, Offset(0f, rr.bottom), Size(size.width, size.height - rr.bottom))
+        }
+        if (rr.left > 0f) {
+            drawRect(mask, Offset.Zero, Size(rr.left, size.height))
+            drawRect(mask, Offset(rr.right, 0f), Size(size.width - rr.right, size.height))
+        }
         if (showGrid) {
             val c = Color.White.copy(alpha = 0.28f)
             val sw = 1.dp.toPx()
             for (i in 1..2) {
-                drawLine(c, Offset(w * i / 3f, 0f), Offset(w * i / 3f, h), sw)
-                drawLine(c, Offset(0f, h * i / 3f), Offset(w, h * i / 3f), sw)
+                drawLine(c, Offset(rr.left + rr.width * i / 3f, rr.top), Offset(rr.left + rr.width * i / 3f, rr.bottom), sw)
+                drawLine(c, Offset(rr.left, rr.top + rr.height * i / 3f), Offset(rr.right, rr.top + rr.height * i / 3f), sw)
             }
         }
 
-        if (g != null) {
-            val color = if (g.aligned) Good else Hint
-            val r = Rect(anim.left * w, anim.top * h, anim.right * w, anim.bottom * h)
-            // rettangolo tenue + angoli marcati
-            drawRect(color.copy(alpha = 0.35f), r.topLeft, r.size, style = Stroke(1.5.dp.toPx()))
-            corners(r, color)
-
-            val center = Offset(w / 2f, h / 2f)
-            if (g.wantsMove) {
-                val target = Offset(r.center.x, r.center.y)
-                arrow(center, target, color)
+        if (frame != null && (coach == Coach.PROPOSED || coach == Coach.LOCKED)) {
+            val color = if (aligned) Good else Hint
+            val r = Box(anim.left, anim.top, anim.right, anim.bottom).toPx(region, size.width, size.height)
+            val center = rr.center
+            if (coach == Coach.LOCKED && !aligned) {
+                // linea tratteggiata dal riquadro al mirino centrale
+                drawLine(Shadow, r.center, center, 3.dp.toPx(), StrokeCap.Round)
+                drawLine(
+                    color, r.center, center, 1.5.dp.toPx(), StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
+                )
+                cross(center, color, 11.dp.toPx())
             }
-            if (g.wantsZoom) zoomIcon(r.center, color)
+            val corner = CornerRadius(10.dp.toPx())
+            drawRoundRect(Shadow, r.topLeft, r.size, corner, style = Stroke(5.dp.toPx()))
+            drawRoundRect(color, r.topLeft, r.size, corner, style = Stroke(2.5.dp.toPx()))
+            if (coach == Coach.PROPOSED) {
+                // maniglia per ridimensionare
+                drawCircle(Shadow, 10.dp.toPx(), r.bottomRight)
+                drawCircle(color, 8.dp.toPx(), r.bottomRight)
+                drawCircle(Color.Black.copy(alpha = 0.6f), 2.5.dp.toPx(), r.bottomRight)
+            }
         }
 
         if (!motion.flat) level(motion)
     }
 }
 
-private class RectHolder { var rect = Rect(0f, 0f, 1f, 1f) }
-
-private fun DrawScope.corners(r: Rect, color: Color) {
-    val len = min(r.width, r.height) * 0.16f
-    val sw = 4.dp.toPx()
-    val pts = listOf(
-        Triple(r.topLeft, 1f, 1f), Triple(r.topRight, -1f, 1f),
-        Triple(r.bottomLeft, 1f, -1f), Triple(r.bottomRight, -1f, -1f),
-    )
-    for ((p, sx, sy) in pts) {
-        for ((c, width) in listOf(Shadow to sw + 2.dp.toPx(), color to sw)) {
-            drawLine(c, p, Offset(p.x + sx * len, p.y), width, StrokeCap.Round)
-            drawLine(c, p, Offset(p.x, p.y + sy * len), width, StrokeCap.Round)
-        }
+private fun DrawScope.cross(c: Offset, color: Color, len: Float) {
+    for ((col, w) in listOf(Shadow to 4.dp.toPx(), color to 2.dp.toPx())) {
+        drawLine(col, Offset(c.x - len, c.y), Offset(c.x + len, c.y), w, StrokeCap.Round)
+        drawLine(col, Offset(c.x, c.y - len), Offset(c.x, c.y + len), w, StrokeCap.Round)
     }
-}
-
-/** Freccia dal centro verso il rettangolo: "gira il telefono di là". */
-private fun DrawScope.arrow(from: Offset, to: Offset, color: Color) {
-    val dx = to.x - from.x
-    val dy = to.y - from.y
-    val d = hypot(dx, dy)
-    if (d < 1f) return
-    val ux = dx / d
-    val uy = dy / d
-    val start = Offset(from.x + ux * 22.dp.toPx(), from.y + uy * 22.dp.toPx())
-    val len = min(d, 120.dp.toPx()).coerceAtLeast(48.dp.toPx())
-    val end = Offset(from.x + ux * len, from.y + uy * len)
-    val head = 16.dp.toPx()
-    val path = Path().apply {
-        moveTo(end.x + ux * head * 0.4f, end.y + uy * head * 0.4f)
-        lineTo(end.x - ux * head - uy * head * 0.7f, end.y - uy * head + ux * head * 0.7f)
-        lineTo(end.x - ux * head + uy * head * 0.7f, end.y - uy * head - ux * head * 0.7f)
-        close()
-    }
-    drawLine(Shadow, start, end, 7.dp.toPx(), StrokeCap.Round)
-    drawLine(color, start, end, 4.dp.toPx(), StrokeCap.Round)
-    drawPath(path, Shadow, style = Stroke(3.dp.toPx()))
-    drawPath(path, color)
-}
-
-/** Lente con il "+": tocca il rettangolo per zoomare. */
-private fun DrawScope.zoomIcon(c: Offset, color: Color) {
-    val r = 18.dp.toPx()
-    drawCircle(Shadow, r + 2.dp.toPx(), c)
-    drawCircle(color, r, c, style = Stroke(3.dp.toPx()))
-    val p = r * 0.5f
-    drawLine(color, Offset(c.x - p, c.y), Offset(c.x + p, c.y), 3.dp.toPx(), StrokeCap.Round)
-    drawLine(color, Offset(c.x, c.y - p), Offset(c.x, c.y + p), 3.dp.toPx(), StrokeCap.Round)
-    val hx = c.x + r * 0.72f
-    val hy = c.y + r * 0.72f
-    drawLine(color, Offset(hx, hy), Offset(hx + r * 0.6f, hy + r * 0.6f), 4.dp.toPx(), StrokeCap.Round)
 }
 
 /** Livella: le tacche fisse seguono lo schermo, la linea centrale resta orizzontale nel mondo. */
 private fun DrawScope.level(m: Motion) {
     val c = Offset(size.width / 2f, size.height / 2f)
-    val ok = m.levelOk
-    val color = if (ok) Good else Color.White
+    val color = if (m.levelOk) Good else Color.White
     val half = 70.dp.toPx()
     val gap = 26.dp.toPx()
-    val screenAngle = -(m.roll - m.levelError)
-    rotate(screenAngle, c) {
+    rotate(-(m.roll - m.levelError), c) {
         val t = 10.dp.toPx()
         for (s in listOf(-1f, 1f)) {
-            drawLine(Shadow, Offset(c.x + s * (half + 6.dp.toPx()), c.y), Offset(c.x + s * (half + 6.dp.toPx() + t), c.y), 4.dp.toPx())
-            drawLine(color.copy(alpha = 0.8f), Offset(c.x + s * (half + 6.dp.toPx()), c.y), Offset(c.x + s * (half + 6.dp.toPx() + t), c.y), 2.dp.toPx())
+            val a = Offset(c.x + s * (half + 6.dp.toPx()), c.y)
+            val b = Offset(c.x + s * (half + 6.dp.toPx() + t), c.y)
+            drawLine(Shadow, a, b, 4.dp.toPx())
+            drawLine(color.copy(alpha = 0.8f), a, b, 2.dp.toPx())
         }
     }
     rotate(-m.roll, c) {
         for (s in listOf(-1f, 1f)) {
             drawLine(Shadow, Offset(c.x + s * gap, c.y), Offset(c.x + s * half, c.y), 4.dp.toPx(), StrokeCap.Round)
             drawLine(color, Offset(c.x + s * gap, c.y), Offset(c.x + s * half, c.y), 2.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+/** Frase breve sotto l'anteprima, come in Framed. */
+fun hintFor(coach: Coach, frame: Box?, aligned: Boolean, zooming: Boolean, motion: Motion, nothing: Boolean): String = when (coach) {
+    Coach.IDLE -> if (nothing) "Niente di interessante qui. Prova un'altra scena." else "Inquadra e tocca ✦ per cercare una foto"
+    Coach.SCANNING -> "Cerco la foto…"
+    Coach.PROPOSED -> "Regola il riquadro. Si blocca quando lasci."
+    Coach.LOCKED -> when {
+        frame == null -> ""
+        aligned && !motion.levelOk -> "Raddrizza il telefono"
+        aligned && !motion.stable -> "Tieni fermo…"
+        aligned -> "Perfetto. Scatta."
+        zooming -> "Zoom…"
+        else -> {
+            val dx = frame.cx - 0.5f
+            val dy = frame.cy - 0.5f
+            if (kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                if (dy < 0) "Alza il telefono" else "Abbassa il telefono"
+            } else {
+                if (dx < 0) "Gira a sinistra" else "Gira a destra"
+            }
         }
     }
 }

@@ -24,6 +24,8 @@ data class Motion(
     val stable: Boolean = false,
     /** Orientamento da dare alla foto salvata (Surface.ROTATION_*). */
     val surfaceRotation: Int = Surface.ROTATION_0,
+    /** Quarti di giro del telefono (1 = girato in senso orario): serve a raddrizzare la foto. */
+    val quarter: Int = 0,
 ) {
     val levelOk get() = flat || abs(levelError) < 1.5f
 }
@@ -39,10 +41,24 @@ class MotionSensors(context: Context) : SensorEventListener {
     private var gx = 0f; private var gy = 9.8f; private var gz = 0f
     private var spin = 1f
     private var lastAccel = FloatArray(3)
+    private var lastGyroTs = 0L
+    private var rotX = 0f
+    private var rotY = 0f
+
+    val hasGyro get() = gyro != null
+
+    /** Rotazione accumulata (radianti attorno agli assi x e y del telefono) dall'ultima chiamata. */
+    @Synchronized
+    fun consumeRotation(): FloatArray {
+        val r = floatArrayOf(rotX, rotY)
+        rotX = 0f; rotY = 0f
+        return r
+    }
 
     fun start() {
         gravitySensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         gyro?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        lastGyroTs = 0L
     }
 
     fun stop() = sm.unregisterListener(this)
@@ -63,6 +79,14 @@ class MotionSensors(context: Context) : SensorEventListener {
                 publish()
             }
             Sensor.TYPE_GYROSCOPE -> {
+                if (lastGyroTs != 0L) {
+                    val dt = (e.timestamp - lastGyroTs) / 1e9f
+                    if (dt in 0f..0.2f) synchronized(this) {
+                        rotX += e.values[0] * dt
+                        rotY += e.values[1] * dt
+                    }
+                }
+                lastGyroTs = e.timestamp
                 val m = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
                 spin += (m - spin) * 0.2f
             }
@@ -87,6 +111,7 @@ class MotionSensors(context: Context) : SensorEventListener {
             flat = flat,
             stable = spin < 0.12f,
             surfaceRotation = if (flat) prev.surfaceRotation else rot,
+            quarter = if (flat) prev.quarter else ((quarter % 4) + 4) % 4,
         )
     }
 
