@@ -1,14 +1,20 @@
 # Click
 
-Fotocamera Android che suggerisce l'inquadratura migliore mentre inquadri.
+Fotocamera Android che trova la foto per te, ispirata a Framed.
 
-- **Rettangolo consigliato**: giallo finché non ci sei, verde quando l'inquadratura è giusta.
-- **Freccia**: punta il telefono nella direzione indicata.
-- **Lente con il +**: tocca il rettangolo per zoomare fin lì (doppio tocco = 1×).
-- **Livella**: la linea diventa verde quando il telefono è dritto.
-- **Voto 1–10** in alto a destra.
-- **AUTO**: scatto automatico quando tutto è verde e il telefono è fermo (si attiva e disattiva toccandolo).
+**✦ Cerca la foto**: tocca ✦ e Click propone un riquadro su un dettaglio interessante.
+Trascina il pallino per ridimensionarlo o il riquadro per spostarlo: si blocca quando lasci.
+Il riquadro resta agganciato alla scena (giroscopio): portalo sul + al centro, Click zooma da solo
+finché riempie lo schermo, poi diventa verde. Con **AUTO** scatta da solo; dopo lo scatto si apre l'editor.
 
-Tutto gira sul telefono (ML Kit per volti e oggetti, regole di composizione: terzi, orizzonte, simmetria, niente soggetti tagliati). Le foto finiscono in Immagini/Click.
+- Polaroid "Cosa vede Click" con l'anteprima del riquadro
+- Zoom rapidi .5× 1× 2× 4× 8× e formati 3:4, 1:1, 9:16
+- **Pro**: compensazione EV, ISO, tempo di scatto, bilanciamento del bianco
+- **Look** pellicola (Portra, Gold, Vivida, Cinema, Sbiadita, B&N) e data arancione
+- **Pose**: 22 sagome da ricalcare (Lei, Lui, Coppie, Amici), spostabili, ridimensionabili, a specchio
+- **Editor**: Look, Regola, Effetti (grana, vignettatura, data), Cornici (Polaroid, bordo, pellicola)
+- **Rullino** a provino con tutte le foto in Immagini/Click
+- Livella, griglia dei terzi, voto 1–10, fotocamera frontale
 
-L'APK viene compilato da GitHub Actions a ogni push sul ramo `click`: lo trovi nelle Releases come `Click-N.apk`.
+Tutto gira sul telefono. L'APK viene compilato da GitHub Actions a ogni push sul ramo `click`:
+lo trovi nelle Releases come `Click-N.apk`.
